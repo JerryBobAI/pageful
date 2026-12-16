@@ -160,7 +160,7 @@ const I18N = {
     licenseTrial: "Trial — export carries a watermark", setUnlock: "Unlock — $9.9", setClose: "Close",
   },
   zh: {
-    logoSub: "把照片做成手帐纪念册",
+    logoSub: "照片做成手帐纪念册",
     tabs: ["封面", "第 1 页", "第 2 页", "第 3 页", "第 4 页", "第 5 页", "第 6 页", "第 7 页"],
     btnExport: "导出",
     btnInkLight: "浅色文字", btnInkDark: "深色文字",
