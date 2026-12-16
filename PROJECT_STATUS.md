@@ -44,7 +44,7 @@ MVP 已完成并通过 headless 冒烟（2026-12-16，26/26 PASS）。决策记�
 - 无移动端编辑、无账号/云同步
 - AI 增强依赖用户自带 KEY（BYOK），无代理服务端
 - 支付/打印履约未接：Stripe 链接与 Gelato/Lulu 对接是付费墙后的下一步
-- 目录名仍是旧代号 `shibook`（产品已定名 Pageful），改名待本轮工作收尾后做（package.json name + 文档路径自述跟着改）
+- ~~目录名旧代号~~ 已改名 `pageful`（2026-12-16，git mv 保 rename 历史；package.json name / 水印文案 / PDF 文件名同步；**localStorage 键 `shibook:*` 与 IndexedDB `shibook`、调试口 `window.__shibook` 保留不改**——改了丢存量用户存档且破坏探针）
 
 ## 下一步候选
 
@@ -57,7 +57,7 @@ MVP 已完成并通过 headless 冒烟（2026-12-16，26/26 PASS）。决策记�
 ## 本地运行
 
 ```bash
-cd ~/Workspace/Idea/shibook && npm run dev    # 开发
+cd ~/Workspace/Idea/pageful && npm run dev    # 开发
 npm run build && python3 -m http.server 4176 -d dist   # 产物预览
 node scripts/smoke.mjs                        # 冒烟（需 4176 端口 + /tmp/shibook-test-imgs）
 ```
