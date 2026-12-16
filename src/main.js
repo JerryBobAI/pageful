@@ -1644,8 +1644,8 @@ function buildBookLeaves(shots) {
     book.appendChild(leaf);
     bookLeaves.push(leaf);
   }
-  // 活页金属环：静态跨书脊（叶是动态重建的，环跟在叶后面 append 压顶）
-  for (const tp of ["calc(26% - 21px)", "calc(50% - 21px)", "calc(74% - 21px)"]) {
+  // 活页线圈：静态跨书脊（叶是动态重建的，环跟在叶后面 append 压顶）；半高 18px 与 CSS 环同锚
+  for (const tp of ["calc(26% - 18px)", "calc(50% - 18px)", "calc(74% - 18px)"]) {
     const ring = document.createElement("span");
     ring.className = "ring";
     ring.style.top = tp;
@@ -1661,8 +1661,6 @@ function updateBookState() {
   });
   const ind = document.getElementById("book-ind");
   ind.textContent = bookFlipped === 0 ? "—" : `${Math.min(bookFlipped * 2, pages.length)}/${pages.length}`;
-  document.getElementById("book-prev").disabled = bookFlipped <= 0;
-  document.getElementById("book-next").disabled = bookFlipped >= bookLeaves.length;
 }
 
 function flipBook(dir) {
@@ -1705,8 +1703,11 @@ async function openBookPreview() {
 }
 
 document.getElementById("btn-preview").onclick = openBookPreview;
-document.getElementById("book-prev").onclick = () => flipBook(-1);
-document.getElementById("book-next").onclick = () => flipBook(1);
+// 点书页翻页：中线右半向后翻、左半往回翻（封面态点击任意处=翻开）；边界由 flipBook 越界卫门兜住
+document.getElementById("book").addEventListener("click", (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  flipBook(e.clientX - r.left >= r.width / 2 ? 1 : -1);
+});
 
 document.getElementById("btn-export-go").onclick = async () => {
   const picked = [...exportModal.querySelectorAll("#export-pages input:checked")]
