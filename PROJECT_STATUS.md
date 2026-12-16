@@ -12,7 +12,7 @@ MVP 已完成并通过 headless 冒烟（2026-12-16，26/26 PASS）。决策记�
 - **面板**：双栏布局——左栏页面级（照片/Auto layout/模板/纸纹），右栏元素级（贴纸/文字/选中对象）；模板按钮带 mini 示意图 + 标题下小字「换模板会重做本页」；**文字样式按钮带示意 icon**（A/铅笔/日历/引号/荧光条/清单勾，文案去「＋」）；**素材区滚动上限**：贴纸 4 行 / 照片库 4 行 / 纸纹 2 行
 - **手写字体**：4 个 swatch（默认楷体栈 / **马善政楷书** / **志莽行书** / **龙藏**，后三个 Google Fonts 中文手写体按需切片）——拉丁走 Caveat，中文走所选手写体；点击应用：有选中文字改选中，无选中设为新增默认
 - **手写字体**：**两行选择器**——EN 行（Caveat 默认/Patrick Hand/Gochi Hand）+ 中文行（快乐体默认/马善政楷书/志莽行书/龙藏），自由组合成字体栈 `EN, ZH, cursive`（拉丁命中英文、中文命中中文字体；楷体非手写已按用户裁决移除）
-- **动效+音效**（手绘感）：入场动效 `animatePlace`（easeOutBack 拍上回弹+微角度摇摆+淡入；非中心原点只淡入摇摆；槽位错峰 50ms 浮现）+ **4 条 Stable Audio 本机生成纸质 sfx**（贴纸拍上/照片落槽/翻页/撕纸删除，12 候选频谱画像挑选，mp3 mono 96k 共 60KB）+ WebAudio 播放器（惰性解码缓存、首次手势 resume、60ms 去重、失败静默）——**动画与撤销/存档的时序**：`pushHistoryNow` 动画中不入栈（收尾推终态）、`settleAnims()` 切页/撤销前等动画收尾（必须在改 `current` 前调，否则写错页键）、`restoring` 锁防恢复并发、`placeGen` 代际作废残余 rAF
+- **动效+音效**（手绘感）：入场动效 `animatePlace`（easeOutBack 拍上回弹+微角度摇摆+淡入；非中心原点只淡入摇摆；槽位错峰 50ms 浮现）+ **6 条 Stable Audio 本机生成纸质 sfx**（贴纸拍上/照片落槽/翻页/撕纸删除/**写字沙沙 scribble**/按钮轻点 click，候选频谱画像挑选：lf<150Hz 轰鸣检测+attack 瞬态对比，scribble 选有起笔瞬态的候选，click 选瞬态最脆最短的；mp3 mono 96k 共 ~85KB）+ WebAudio 播放器（惰性解码缓存、首次手势 resume、60ms 去重、失败静默）——**接线**：贴纸 slap、照片 drop、页签 turn、删除 tear、加字+双击进编辑态（`text:editing:entered`）scribble、通用小按钮（字体/纸纹/模板 swatch、层级/深浅/撤销重做/自动排布/Settings/语言/导出）click（音量 0.18 不抢戏）；**动画与撤销/存档的时序**：`pushHistoryNow` 动画中不入栈（收尾推终态）、`settleAnims()` 切页/撤销前等动画收尾（必须在改 `current` 前调，否则写错页键）、`restoring` 锁防恢复并发、`placeGen` 代际作废残余 rAF
 - **模板**：6 个——cover / timeline / collage / polaroid / journal / grid，照片自动 cover-crop 入槽；无空槽时拍立得散放
 - **交互**：点空槽弹文件选择、拖图片文件入画布按落点找槽；换模板/自动排布有内容先弹确认层；撤销/重做（⌘Z / ⇧⌘Z，每页独立 40 步栈）
 - **自动排布**：✨ 一键按 BOOK_PLAN 铺满整本，照片不够循环复用；照片入槽 + caption + slot-note + 点缀贴纸；规则式兜底

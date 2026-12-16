@@ -14,10 +14,19 @@ import stickerSlapUrl from "./assets/sfx/sticker-slap.mp3";
 import photoDropUrl from "./assets/sfx/photo-drop.mp3";
 import pageTurnUrl from "./assets/sfx/page-turn.mp3";
 import paperTearUrl from "./assets/sfx/paper-tear.mp3";
+import paperScribbleUrl from "./assets/sfx/paper-scribble.mp3";
+import paperClickUrl from "./assets/sfx/paper-click.mp3";
 
 // ── 纸质音效：WebAudio 惰性解码+缓存，首次手势内 resume，任何失败静默 ──
 
-const SFX_SRC = { slap: stickerSlapUrl, drop: photoDropUrl, turn: pageTurnUrl, tear: paperTearUrl };
+const SFX_SRC = {
+  slap: stickerSlapUrl,
+  drop: photoDropUrl,
+  turn: pageTurnUrl,
+  tear: paperTearUrl,
+  scribble: paperScribbleUrl,
+  click: paperClickUrl,
+};
 const sfxBuffers = new Map(); // key -> AudioBuffer
 const sfxPending = new Map(); // key -> Promise<AudioBuffer>（防重复 fetch）
 const sfxLast = new Map(); // key -> 上次播放时刻（60ms 去重）
@@ -830,6 +839,7 @@ let zhFont = "kuai";
 const currentStack = () => `${EN_FONTS[enFont]}, ${ZH_FONTS[zhFont]}, cursive`;
 
 function addText(kind) {
+  playSfx("scribble"); // 落笔：加字起写
   let obj;
   if (kind === "title") {
     obj = new fabric.IText("BIG TITLE", {
@@ -883,6 +893,11 @@ document.getElementById("btn-quote").onclick = () => addText("quote");
 document.getElementById("btn-highlight").onclick = () => addText("highlight");
 document.getElementById("btn-check").onclick = () => addText("check");
 
+// 通用按钮轻点音：没有专属音效（贴纸/照片/撕纸/翻页）的小按钮统一接 paper-click
+["btn-ink", "btn-up", "btn-down", "btn-front", "btn-back", "btn-undo", "btn-redo", "btn-auto", "btn-settings", "btn-lang-en", "btn-lang-zh", "btn-export"].forEach((id) => {
+  document.getElementById(id).addEventListener("click", () => playSfx("click", { volume: 0.18 }));
+});
+
 // 字体 swatch 两行（EN/中）：有选中文字改选中，无选中设为后续新增文字的默认组合
 function renderSwatchRow(rowId, fonts, activeKey, sample, names, onPick) {
   const row = document.getElementById(rowId);
@@ -894,6 +909,7 @@ function renderSwatchRow(rowId, fonts, activeKey, sample, names, onPick) {
     b.textContent = sample;
     b.title = names[lang]?.[key] ?? key;
     b.onclick = async () => {
+      playSfx("click", { volume: 0.18 });
       // canvas 画字需要字体已就绪；Google Fonts 按需切片，先确保加载
       await document.fonts.load(`20px ${family}`).catch(() => {});
       onPick(key);
@@ -938,6 +954,7 @@ document.getElementById("btn-ink").onclick = () => {
 canvas.on("selection:created", updateInkBtn);
 canvas.on("selection:updated", updateInkBtn);
 canvas.on("selection:cleared", updateInkBtn);
+canvas.on("text:editing:entered", () => playSfx("scribble")); // 提笔续写：双击文字进编辑态
 
 function renderPaperSwatches() {
   const grid = document.getElementById("bg-grid");
@@ -967,6 +984,7 @@ function renderPaperSwatches() {
     const b = document.createElement("button");
     b.innerHTML = `<div class="swatch" style="${s.css}"></div>`;
     b.onclick = async () => {
+      playSfx("click", { volume: 0.18 });
       const bg = await fabric.FabricImage.fromURL(textures[s.id]);
       bg.set({ left: 0, top: 0, selectable: false, evented: false });
       canvas.backgroundImage = bg;
@@ -984,6 +1002,7 @@ function renderTemplateSwatches() {
     const b = document.createElement("button");
     b.innerHTML = `${tpl.mini}<div class="tpl-mini">${tpl.label[lang] ?? tpl.label.en}</div>`;
     b.onclick = async () => {
+      playSfx("click", { volume: 0.18 });
       if (!(await confirmRedoPage())) return;
       // 重做本页但复用照片：按页面上位置排序，依次填进新模板空槽（无槽时散放，照片不丢）
       const photoIds = canvas
