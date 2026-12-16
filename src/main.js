@@ -1,0 +1,1454 @@
+// Pageful（拾页）— 手帐相册编辑器 MVP 主逻辑
+// 出海版：英文默认 UI，?lang=zh 切中文
+
+import * as fabric from "fabric";
+import { PAGE_W, PAGE_H, makeTextures } from "./textures.js";
+import { STICKERS, DECOR_IDS } from "./stickers.js";
+import { TEMPLATES, applyTemplate, addPhotoObject } from "./templates.js";
+import { exportPageImage, download } from "./exporter.js";
+import { jsPDF } from "jspdf";
+import { addPhotoFile, deletePhoto, getPhotoMids, loadLibrary, saveLibrary } from "./photostore.js";
+import { planPages, ruleCaption, ruleSticker } from "./autolayout.js";
+import { getAISettings, saveAISettings, aiAnnotate } from "./ai.js";
+import stickerSlapUrl from "./assets/sfx/sticker-slap.mp3";
+import photoDropUrl from "./assets/sfx/photo-drop.mp3";
+import pageTurnUrl from "./assets/sfx/page-turn.mp3";
+import paperTearUrl from "./assets/sfx/paper-tear.mp3";
+
+// ── 纸质音效：WebAudio 惰性解码+缓存，首次手势内 resume，任何失败静默 ──
+
+const SFX_SRC = { slap: stickerSlapUrl, drop: photoDropUrl, turn: pageTurnUrl, tear: paperTearUrl };
+const sfxBuffers = new Map(); // key -> AudioBuffer
+const sfxPending = new Map(); // key -> Promise<AudioBuffer>（防重复 fetch）
+const sfxLast = new Map(); // key -> 上次播放时刻（60ms 去重）
+let audioCtx = null;
+
+function loadSfx(key) {
+  if (!sfxPending.has(key)) {
+    sfxPending.set(
+      key,
+      fetch(SFX_SRC[key])
+        .then((r) => r.arrayBuffer())
+        .then((ab) => audioCtx.decodeAudioData(ab))
+        .then((b) => { sfxBuffers.set(key, b); return b; })
+    );
+  }
+  return sfxPending.get(key);
+}
+
+function playSfx(key, { volume = 0.25, dedupe = true } = {}) {
+  try {
+    const now = performance.now();
+    if (dedupe && now - (sfxLast.get(key) ?? 0) < 60) return;
+    sfxLast.set(key, now);
+    audioCtx ??= new (window.AudioContext ?? window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    const buf = sfxBuffers.get(key);
+    if (buf) {
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      const g = audioCtx.createGain();
+      g.gain.value = volume;
+      src.connect(g).connect(audioCtx.destination);
+      src.start();
+    } else {
+      // 首次触发：先解码，完成即补播（dedupe:false——本地小文件解码常落在 60ms 去重窗内）
+      loadSfx(key)
+        .then(() => { if (audioCtx.state === "running") playSfx(key, { volume, dedupe: false }); })
+        .catch(() => {});
+    }
+  } catch {}
+}
+
+// ── i18n ──────────────────────────────────────────────────
+
+const I18N = {
+  en: {
+    logoSub: "photos to a keepsake book",
+    tabs: ["Cover", "Page 1", "Page 2", "Page 3", "Page 4", "Page 5", "Page 6", "Page 7"],
+    btnExport: "Export",
+    btnInkLight: "Light text", btnInkDark: "Dark text",
+    hPhotos: "Photos", hStickers: "Stickers · Tape", hText: "Text",
+    hPaper: "Paper", hTemplates: "Templates", hTemplatesHint: "Switching redoes this page", hSelection: "Selection",
+    photoAdd: "Upload photos",
+    photoDel: "Remove from library",
+    photoDeleted: "Removed from library — photos already placed stay on your pages",
+    photoHint: "Photos auto-fill the dashed slots. Click a thumbnail to add more.",
+    btnTitle: "Big title", btnNote: "Hand note", btnDate: "Date badge",
+    btnQuote: "Quote", btnHighlight: "Highlight", btnCheck: "Checklist",
+    btnUp: "Up", btnDown: "Down", btnDel: "Delete", btnFront: "Front", btnBack: "Back",
+    saveOn: "Autosave on", footer: "A5 · 300 DPI · up to 8 pages",
+    addPage: "Add page", toastPageAdded: "Page added",
+    delPage: "Remove page", delPageH: "Remove this page?",
+    delPageP: "This page's layout and content will be removed. Photos stay in your library.",
+    delPageYes: "Remove page", toastPageRemoved: "Page removed",
+    toastReordered: "Pages reordered",
+    modalH: "Remove watermark & export HD",
+    modalP: "Export a clean 300 DPI print-ready PDF (no watermark on any page), and order an A5 hardcover memory book shipped to your door ($49, concierge print).",
+    modalBtn: "Unlock this book — $9.9",
+    modalClose: "Not now",
+    modalNote: "MVP validation: you will be guided to checkout (Stripe link) — manual delivery for now.",
+    toastSaved: "Saved", toastExported: "Exported — check downloads",
+    toastTemplate: "Template applied — this page was redone",
+    toastRefilled: "Template applied — photos re-filled into new slots",
+    toastNoSlots: "No empty slots — photo placed free-form",
+    toastPaid: "MVP demo: this is where the Stripe link goes",
+    btnUndo: "↩ Undo", btnRedo: "↪ Redo",
+    cfH: "Apply template will redo this page",
+    cfP: "Switching will redo this page with the new template: your photos are re-filled into the new slots automatically (extras get scattered), text and stickers are removed.",
+    cfYes: "Redo this page", cfNo: "Keep current",
+    btnAuto: "✨ Auto layout", alAllH: "Auto layout will redo the whole book",
+    alAllP: "All pages will be re-laid out with the photos in your library. Current content on every page cannot be recovered.",
+    alAllYes: "Lay out my book", alNoPhotos: "Upload some photos first",
+    alDone: "Book laid out (basic)", alDoneAI: "Book laid out with AI captions",
+    alAIFail: "AI failed — used basic layout instead",
+    busyAI: "AI is looking at your photos…", busyLayout: "Laying out your book…",
+    aiH: "AI auto-annotation (optional)",
+    aiP: "Add an OpenAI-compatible vision model API KEY. Auto layout will then read your photos and write the book title, handwritten captions and pick decorations. The KEY stays in your browser only.",
+    aiSave: "Save", aiClear: "Clear KEY", aiClose: "Close", aiSaved: "AI settings saved", aiCleared: "API KEY removed",
+    aiBasePh: "Base URL (default https://api.openai.com/v1)", aiModelPh: "Model (default gpt-4o-mini)",
+    exH: "Export book as PDF",
+    exP: "Pick pages to export (300 DPI print-ready; free version carries a trial watermark on each page).",
+    exGo: "Generate PDF", exClose: "Cancel",
+    exEmpty: "empty", exExporting: "Exporting pages…", exNoPages: "No pages selected",
+    setH: "Settings", setLang: "Language", setVer: "Version", setLicense: "License",
+    licenseTrial: "Trial — export carries a watermark", setUnlock: "Unlock — $9.9", setClose: "Close",
+  },
+  zh: {
+    logoSub: "把照片做成手帐纪念册",
+    tabs: ["封面", "第 1 页", "第 2 页", "第 3 页", "第 4 页", "第 5 页", "第 6 页", "第 7 页"],
+    btnExport: "导出",
+    btnInkLight: "浅色文字", btnInkDark: "深色文字",
+    hPhotos: "照片", hStickers: "贴纸 · 胶带", hText: "文字",
+    hPaper: "纸张底纹", hTemplates: "页面模板", hTemplatesHint: "换模板会重做本页", hSelection: "选中对象",
+    photoAdd: "上传照片",
+    photoDel: "从照片库移除",
+    photoDeleted: "已从照片库移除 — 页面上已放置的照片不受影响",
+    photoHint: "照片会自动填入虚线空位；点缩略图可继续添加。",
+    btnTitle: "大标题", btnNote: "手写批注", btnDate: "日期角标",
+    btnQuote: "引用体", btnHighlight: "荧光划重点", btnCheck: "清单项",
+    btnUp: "上移", btnDown: "下移", btnDel: "删除", btnFront: "置顶", btnBack: "置底",
+    saveOn: "自动保存已开启", footer: "A5 · 300 DPI · 最多 8 页",
+    addPage: "添加页面", toastPageAdded: "已添加新页面",
+    delPage: "删除本页", delPageH: "删除这一页？",
+    delPageP: "本页的排版和内容会删除；照片仍保留在照片库中。",
+    delPageYes: "删除本页", toastPageRemoved: "已删除页面",
+    toastReordered: "页面顺序已调整",
+    modalH: "去水印高清导出",
+    modalP: "导出无水印 300 DPI 印刷级整本 PDF，还可下单 A5 硬壳纪念册直寄到家（$49，人工对接印厂）。",
+    modalBtn: "解锁这一册 — $9.9",
+    modalClose: "先不用",
+    modalNote: "MVP 验证阶段：点击后进入支付引导（Stripe 链接），暂为人工发货。",
+    toastSaved: "已保存", toastExported: "已导出 — 看看下载目录",
+    toastTemplate: "模板已应用 — 本页已重做",
+    toastRefilled: "模板已应用 — 照片已重新填入新模板",
+    toastNoSlots: "没有空位了 — 照片已自由放置",
+    toastPaid: "MVP 演示：这里将接入 Stripe 支付链接",
+    btnUndo: "↩ 撤销", btnRedo: "↪ 重做",
+    cfH: "换模板会重做本页",
+    cfP: "换模板会用新模板重做本页：已有照片会自动填入新模板的空位（放不下的会散放在页面上），文字和贴纸会清除。",
+    cfYes: "重做本页", cfNo: "保留现状",
+    btnAuto: "✨ 自动排布", alAllH: "自动排布会重做整本",
+    alAllP: "将用照片库里的照片重新排布所有页面，各页现有内容无法找回。",
+    alAllYes: "开始排布", alNoPhotos: "先上传几张照片",
+    alDone: "排布完成（基础模式）", alDoneAI: "排布完成（AI 批注）",
+    alAIFail: "AI 失败 — 已用基础排布兜底",
+    busyAI: "AI 正在识别照片内容…", busyLayout: "正在排布整本相册…",
+    aiH: "AI 自动标注（可选）",
+    aiP: "填入 OpenAI 兼容的视觉模型 API KEY，自动排布时会识别照片内容、起册名、写手写批注、挑点缀贴纸。KEY 只保存在你的浏览器本地。",
+    aiSave: "保存", aiClear: "清除 KEY", aiClose: "关闭", aiSaved: "AI 设置已保存", aiCleared: "已清除 API KEY",
+    aiBasePh: "Base URL（默认 https://api.openai.com/v1）", aiModelPh: "Model（默认 gpt-4o-mini）",
+    exH: "导出整本 PDF",
+    exP: "选择要导出的页面（300 DPI 印刷级；免费版每页带试用水印）。",
+    exGo: "生成 PDF", exClose: "取消",
+    exEmpty: "空页", exExporting: "正在导出页面…", exNoPages: "还没有勾选任何页面",
+    setH: "设置", setLang: "语言 · Language", setVer: "版本", setLicense: "购买状态",
+    licenseTrial: "试用版 — 导出带水印", setUnlock: "解锁去水印 — $9.9", setClose: "关闭",
+  },
+};
+// 语言：URL 参数 > 用户上次选择（localStorage）> 英文默认；Settings 里可就地切换不重载
+let lang = new URLSearchParams(location.search).get("lang") || localStorage.getItem("shibook:lang") || "en";
+if (lang !== "zh") lang = "en";
+const t = (k) => I18N[lang][k] ?? I18N.en[k] ?? k;
+
+function applyI18n() {
+  document.querySelector(".logo small").textContent = t("logoSub");
+  const $ = (id) => document.getElementById(id);
+  $("btn-export").textContent = t("btnExport");
+  $("btn-undo").textContent = t("btnUndo");
+  $("btn-redo").textContent = t("btnRedo");
+  $("cf-h").textContent = t("cfH");
+  $("cf-p").textContent = t("cfP");
+  $("btn-cf-yes").textContent = t("cfYes");
+  $("btn-cf-no").textContent = t("cfNo");
+  $("ex-h").textContent = t("exH");
+  $("ex-p").textContent = t("exP");
+  $("btn-export-go").textContent = t("exGo");
+  $("btn-export-close").textContent = t("exClose");
+  $("btn-auto").textContent = t("btnAuto");
+  $("set-h").textContent = t("setH");
+  $("set-lang-h").textContent = t("setLang");
+  $("set-ai-h").textContent = t("aiH");
+  $("ai-p").textContent = t("aiP");
+  $("ai-base").placeholder = t("aiBasePh");
+  $("ai-model").placeholder = t("aiModelPh");
+  $("btn-ai-save").textContent = t("aiSave");
+  $("btn-ai-clear").textContent = t("aiClear");
+  $("set-ver-h").textContent = t("setVer");
+  $("set-license-h").textContent = t("setLicense");
+  $("license-state").textContent = t("licenseTrial");
+  $("btn-license-unlock").textContent = t("setUnlock");
+  $("btn-settings-close").textContent = t("setClose");
+  $("btn-lang-en").classList.toggle("active", lang === "en");
+  $("btn-lang-zh").classList.toggle("active", lang === "zh");
+  $("photo-hint").textContent = t("photoHint");
+  $("btn-up").textContent = t("btnUp");
+  $("btn-down").textContent = t("btnDown");
+  $("btn-front").textContent = t("btnFront");
+  $("btn-back").textContent = t("btnBack");
+  $("btn-del").textContent = t("btnDel");
+  $("save-state").textContent = t("saveOn");
+  document.querySelector("footer span:last-child").textContent = t("footer");
+  document.querySelector(".modal h2").textContent = t("modalH");
+  document.querySelector(".modal p").textContent = t("modalP");
+  $("btn-paid-go").textContent = t("modalBtn");
+  $("btn-paid-close").textContent = t("modalClose");
+  document.querySelector(".modal .note").textContent = t("modalNote");
+  // 按键赋值而非 DOM 顺序：双栏后 aside 有两个，顺序法会错位
+  const i18nMap = {
+    hPhotos: t("hPhotos"), hStickers: t("hStickers"), hText: t("hText"),
+    hPaper: t("hPaper"), hTemplates: t("hTemplates"), hTemplatesHint: t("hTemplatesHint"),
+    hSelection: t("hSelection"),
+    btnTitle: t("btnTitle"), btnNote: t("btnNote"), btnDate: t("btnDate"),
+    btnQuote: t("btnQuote"), btnHighlight: t("btnHighlight"), btnCheck: t("btnCheck"),
+  };
+  document.querySelectorAll("aside [data-i18n]").forEach((el) => {
+    el.textContent = i18nMap[el.dataset.i18n] ?? el.textContent;
+  });
+  updateInkBtn(); // 选中态按钮文案随语言刷新
+}
+
+// ── 画布与页面状态 ────────────────────────────────────────
+
+const MAX_PAGES = 8; // 页面可加至上限；A5 册子 8 页是当前档位
+const EXTRA_PROPS = ["kind", "slotIndex", "photoId"];
+const textures = makeTextures();
+
+const canvas = new fabric.Canvas("canvas", {
+  width: PAGE_W,
+  height: PAGE_H,
+  preserveObjectStacking: true,
+  selection: true,
+});
+
+const pages = Array.from({ length: 4 }, () => ({ loaded: false, undo: [], redo: [] }));
+let current = 0;
+let suppressSave = false;
+let suppressHistory = false;
+const HISTORY_MAX = 40;
+
+const pageKey = (i) => `shibook:page:${i}`;
+
+let saveTimer = null;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveCurrentPage, 600);
+}
+
+// ── 撤销/重做 ─────────────────────────────────────────────
+// 栈存"操作后稳定态"快照：事件流 120ms 合并为一步；推前查重（跳过恢复态回灌/空操作）
+
+// 页面存档瘦身：照片对象存 idb:<photoId> 引用、背景纸纹存 bg:<id> 引用，恢复时回填。
+// 否则每页存档全量复制 mid 照片 + 整张纸纹 dataURL（~1.5MB/页），几页就爆 localStorage
+// 5MB 配额——自动排布曾必现末页写入静默失败
+const IDB_SRC = "idb:";
+const BG_REF = "bg:";
+const BLANK_SRC = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAAAAAAALAAAAAABAAEAAAICTAEAOw==";
+
+function slimPageJSON(json) {
+  for (const o of json.objects ?? []) {
+    if (o.kind === "photo" && o.photoId) o.src = IDB_SRC + o.photoId;
+  }
+  const bg = json.backgroundImage;
+  if (typeof bg?.src === "string" && !bg.src.startsWith(BG_REF)) {
+    const id = Object.keys(textures).find((k) => textures[k] === bg.src);
+    if (id) bg.src = BG_REF + id;
+  }
+  return json;
+}
+
+async function hydratePageJSON(state) {
+  const bg = state.backgroundImage;
+  if (typeof bg?.src === "string" && bg.src.startsWith(BG_REF)) {
+    bg.src = textures[bg.src.slice(BG_REF.length)] ?? BLANK_SRC;
+  }
+  const refs = new Map(); // photoId -> 待回填的对象列表
+  for (const o of state.objects ?? []) {
+    if (typeof o.src === "string" && o.src.startsWith(IDB_SRC)) {
+      const id = o.src.slice(IDB_SRC.length);
+      if (!refs.has(id)) refs.set(id, []);
+      refs.get(id).push(o);
+    }
+  }
+  if (!refs.size) return state;
+  const byId = new Map((await getPhotoMids([...refs.keys()])).map((m) => [m.id, m.mid]));
+  for (const [id, objs] of refs) {
+    const src = byId.get(id) ?? BLANK_SRC; // 照片已从库中删除：占位灰点，不让整页恢复崩
+    for (const o of objs) o.src = src;
+  }
+  return state;
+}
+
+let histTimer = null;
+function pushHistoryNow() {
+  if (placeAnims > 0) return; // 入场动画中：angle/scale 是过冲中间态，不入栈——收尾统一推终态
+  const p = pages[current];
+  const snap = JSON.stringify(slimPageJSON(canvas.toObject(EXTRA_PROPS)));
+  if (p.undo[p.undo.length - 1] === snap) return;
+  p.undo.push(snap);
+  if (p.undo.length > HISTORY_MAX) p.undo.shift();
+  p.redo.length = 0;
+}
+
+function pushHistory() {
+  if (suppressHistory) return;
+  clearTimeout(histTimer);
+  histTimer = setTimeout(pushHistoryNow, 120);
+}
+
+async function restoreState(state) {
+  await hydratePageJSON(state); // idb: 引用回填 mid dataURL（旧档全量 src 原样放行）
+  placeGen++; // 在跑的入场动画残余 rAF 作废（settleAnims 已等过自然收尾，这里是防御）
+  suppressHistory = true;
+  suppressSave = true;
+  clearTimeout(histTimer);
+  try {
+    await canvas.loadFromJSON(state);
+    canvas.requestRenderAll();
+  } catch (e) {
+    console.warn("[restore] loadFromJSON failed:", e);
+    throw e;
+  } finally {
+    suppressHistory = false;
+    suppressSave = false;
+  }
+}
+
+function flushHistory() {
+  if (histTimer) {
+    clearTimeout(histTimer);
+    histTimer = null;
+    pushHistoryNow();
+  }
+}
+
+// 在跑的入场动画先让它自然跑完（后台标签 rAF 节流时最多等 600ms 强制作废）。
+// 必须在改 current / pop 栈之前调：pushHistoryNow/saveCurrentPage 都按 current 落笔，
+// 动画闸门压住的终态入栈与存档属于当前页——切页后调就写错键了。
+// 「加贴纸立刻切页/撤销」不丢贴纸全靠这段兜住
+async function settleAnims() {
+  if (placeAnims > 0) {
+    await Promise.race([
+      (async () => {
+        while (placeAnims > 0) await new Promise((r) => requestAnimationFrame(r));
+      })(),
+      new Promise((r) => setTimeout(r, 600)),
+    ]);
+    placeGen++; // 残余 rAF 循环作废（超时路径）
+    placeAnims = 0;
+    suppressSave = false;
+    suppressHistory = false;
+    clearTimeout(histTimer);
+    pushHistoryNow(); // 收尾已推过则查重挡住；超时路径补推终态（动画中间态近似）
+    saveCurrentPage();
+  }
+}
+
+let restoring = false; // loadFromJSON 是逐对象异步 add，两个恢复并发会交叉污染画布——快速连按直接忽略
+
+async function undo() {
+  if (restoring) return;
+  const p = pages[current];
+  await settleAnims();
+  flushHistory(); // 120ms 合并窗内的操作先入栈，保证刚做的动作可撤
+  if (p.undo.length <= 1) return;
+  restoring = true;
+  try {
+    suppressHistory = true; // pop 期间对象事件不推栈
+    clearTimeout(histTimer);
+    p.redo.push(p.undo.pop());
+    suppressHistory = false;
+    await restoreState(JSON.parse(p.undo[p.undo.length - 1]));
+    saveCurrentPage();
+  } finally {
+    restoring = false;
+  }
+}
+
+async function redo() {
+  if (restoring) return;
+  const p = pages[current];
+  await settleAnims();
+  flushHistory(); // 挂着的操作是新历史，会清空 redo；无挂起则 redo 正常走
+  const next = p.redo.pop();
+  if (!next) return;
+  restoring = true;
+  try {
+    suppressHistory = true;
+    clearTimeout(histTimer);
+    p.undo.push(next);
+    suppressHistory = false;
+    await restoreState(JSON.parse(next));
+    saveCurrentPage();
+  } finally {
+    restoring = false;
+  }
+}
+
+function saveCurrentPage() {
+  if (suppressSave) return;
+  try {
+    localStorage.setItem(pageKey(current), JSON.stringify(slimPageJSON(canvas.toObject(EXTRA_PROPS))));
+    const now = new Date().toTimeString().slice(0, 8);
+    document.getElementById("save-state").textContent = `${t("saveOn")} · ${now}`;
+  } catch {
+    document.getElementById("save-state").textContent =
+      lang === "zh" ? "⚠ 存储空间不足，请删减照片" : "⚠ Storage full — remove some photos";
+  }
+}
+
+canvas.on("object:modified", (e) => {
+  // 用户动过的模板字（改标题/写批注）视为用户内容，换模板前需要确认
+  const t = e.target;
+  if (t?.isType?.("i-text") && !t.kind) t.set({ kind: "text" });
+  pushHistory();
+  scheduleSave();
+});
+canvas.on("object:added", () => { pushHistory(); scheduleSave(); });
+canvas.on("object:removed", () => { pushHistory(); scheduleSave(); });
+
+async function switchPage(i, { force = false, save = true, silent = false } = {}) {
+  if (i === current && !force) return;
+  await settleAnims(); // 动画收尾的入栈/存档必须落在源页：current 还没改，先等它跑完
+  // save:false：addPage/removePage 场景画布内容不属于目标页（新建=空白、删除=待删页），不能存进目标键
+  if (save) saveCurrentPage();
+  clearTimeout(histTimer);
+  current = i;
+  const raw = localStorage.getItem(pageKey(i));
+  if (raw) {
+    try {
+      await restoreState(JSON.parse(raw));
+    } catch {
+      console.warn(`[switch] page ${i} archive restore failed — falling back to template`);
+      await applyTemplate(canvas, i === 0 ? "cover" : "timeline", textures.cream);
+    }
+  } else {
+    await applyTemplate(canvas, i === 0 ? "cover" : "timeline", textures.cream);
+  }
+  pages[i].loaded = true;
+  pushHistoryNow(); // 本页历史基线
+  renderTabs();
+  if (!silent) playSfx("turn"); // 纸页翻动；init 加载传 silent
+}
+
+let dragTab = null; // 正在拖动的页签下标
+
+function renderTabs() {
+  const box = document.getElementById("tabs");
+  box.innerHTML = "";
+  pages.forEach((_, i) => {
+    const b = document.createElement("button");
+    b.className = "tab" + (i === current ? " active" : "");
+    b.textContent = t("tabs")[i];
+    b.onclick = () => switchPage(i);
+    // 页签可拖动重排（HTML5 DnD），目标页签高亮指示落点
+    b.draggable = true;
+    b.ondragstart = (e) => {
+      dragTab = i;
+      e.dataTransfer.effectAllowed = "move";
+      // 拖动预览快照会连右上角溢出的 ✕ 角标一起截进去，先藏掉再异步恢复
+      const badge = b.querySelector(".tab-del");
+      if (badge) {
+        badge.style.display = "none";
+        setTimeout(() => { badge.style.display = ""; }, 0);
+      }
+    };
+    b.ondragover = (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      if (dragTab !== null && dragTab !== i) b.classList.add("drop-target");
+    };
+    b.ondragleave = () => b.classList.remove("drop-target");
+    b.ondrop = (e) => {
+      e.preventDefault();
+      b.classList.remove("drop-target");
+      if (dragTab !== null && dragTab !== i) reorderPages(dragTab, i);
+      dragTab = null;
+    };
+    b.ondragend = () => {
+      dragTab = null;
+      document.querySelectorAll("#tabs .drop-target").forEach((el) => el.classList.remove("drop-target"));
+    };
+    // hover 页签浮出 ✕（与照片库删除同一交互语言）；至少保留 1 页
+    if (pages.length > 1) {
+      const del = document.createElement("span");
+      del.className = "tab-del";
+      del.textContent = "✕";
+      del.title = t("delPage");
+      del.onclick = (e) => { e.stopPropagation(); removePage(i); };
+      b.appendChild(del);
+    }
+    box.appendChild(b);
+  });
+  // 「＋ 添加页面」：未达上限才显示
+  if (pages.length < MAX_PAGES) {
+    const add = document.createElement("button");
+    add.className = "tab tab-add";
+    add.textContent = "＋";
+    add.title = t("addPage");
+    add.onclick = () => addPage();
+    box.appendChild(add);
+  }
+}
+
+// 页签重排：画布存档键（shibook:page:i）与 pages 数组同步平移
+async function reorderPages(from, to) {
+  if (from === to) return;
+  saveCurrentPage();
+  const keys = pages.map((_, i) => pageKey(i));
+  const data = keys.map((k) => localStorage.getItem(k));
+  const moved = data.splice(from, 1)[0];
+  data.splice(to, 0, moved);
+  data.forEach((v, i) => {
+    if (v === null) localStorage.removeItem(keys[i]);
+    else localStorage.setItem(keys[i], v);
+  });
+  pages.splice(to, 0, pages.splice(from, 1)[0]);
+  // 当前页号跟随它代表的页面移动
+  if (current === from) current = to;
+  else if (from < current && current <= to) current--;
+  else if (to <= current && current < from) current++;
+  await switchPage(current, { force: true });
+  renderTabs();
+  toast(t("toastReordered"));
+}
+
+async function addPage() {
+  if (pages.length >= MAX_PAGES) return;
+  saveCurrentPage();
+  pages.push({ loaded: false, undo: [], redo: [] });
+  // current 交给 switchPage 改：先改会害 saveCurrentPage 把旧页内容写进新页键
+  await switchPage(pages.length - 1, { force: true, save: false });
+  renderTabs();
+  toast(t("toastPageAdded"));
+}
+
+// modal-confirm 多方共用（换模板/删页/整本重排）：每次打开设全套文案，防上次的残留
+function askConfirm(h, p, yes, no) {
+  return new Promise((resolve) => {
+    const m = document.getElementById("modal-confirm");
+    document.getElementById("cf-h").textContent = h;
+    document.getElementById("cf-p").textContent = p;
+    document.getElementById("btn-cf-yes").textContent = yes;
+    document.getElementById("btn-cf-no").textContent = no;
+    m.classList.add("show");
+    const done = (v) => {
+      m.classList.remove("show");
+      m.onclick = null;
+      resolve(v);
+    };
+    document.getElementById("btn-cf-yes").onclick = () => done(true);
+    document.getElementById("btn-cf-no").onclick = () => done(false);
+    m.onclick = (e) => { if (e.target === m) done(false); };
+  });
+}
+
+function confirmRemovePage() {
+  return askConfirm(t("delPageH"), t("delPageP"), t("delPageYes"), t("cfNo"));
+}
+
+// 删除页：存档键（shibook:page:i）从 i 起整体前移，腾空的最高位键清掉
+async function removePage(i) {
+  if (pages.length <= 1) return;
+  if (!(await confirmRemovePage())) return;
+  playSfx("tear"); // 撕纸：页被撕掉
+  const n = pages.length;
+  localStorage.removeItem(pageKey(i));
+  for (let k = i + 1; k < n; k++) {
+    const v = localStorage.getItem(pageKey(k));
+    if (v === null) localStorage.removeItem(pageKey(k - 1));
+    else localStorage.setItem(pageKey(k - 1), v);
+  }
+  localStorage.removeItem(pageKey(n - 1));
+  pages.splice(i, 1);
+  // 删当前页 → 顺位页顶到同一序号；删前面的页 → 当前页号左移
+  if (current > i) current--;
+  if (current >= pages.length) current = pages.length - 1;
+  await switchPage(current, { force: true, save: false }); // 画布上是被删页内容，不能存进目标键
+  renderTabs();
+  toast(t("toastPageRemoved"));
+}
+
+// ── 视图缩放（A5 纸适配窗口） ─────────────────────────────
+
+function fitZoom() {
+  const stage = document.querySelector(".stage");
+  const z = Math.max(
+    Math.min(
+      (stage.clientWidth - 56) / PAGE_W,
+      (stage.clientHeight - 56) / PAGE_H,
+      1
+    ),
+    0.2
+  );
+  // transform:scale 不改布局占位，用补偿层把页面尺寸撑到缩放后大小
+  const fit = document.querySelector(".paper-fit");
+  fit.style.width = `${PAGE_W * z}px`;
+  fit.style.height = `${PAGE_H * z}px`;
+  document.querySelector(".paper-wrap").style.transform = `scale(${z})`;
+}
+window.addEventListener("resize", fitZoom);
+
+// ── 照片库 ────────────────────────────────────────────────
+
+let library = loadLibrary();
+
+function renderLibrary() {
+  const box = document.getElementById("photo-lib");
+  box.innerHTML = "";
+  library.slice(-15).forEach((item) => {
+    const wrap = document.createElement("div");
+    wrap.className = "photo-item";
+    const img = document.createElement("img");
+    img.src = item.thumb;
+    img.title = "add to page";
+    img.onclick = async () => {
+      const [mid] = await getPhotoMids([item.id]);
+      if (mid) {
+        playSfx("drop"); // 照片落纸
+        animatePlace(await addPhotoObject(canvas, mid.mid, item.id), { scaleFrom: 0.7 });
+      }
+    };
+    // hover 浮出 ❌ 角标：点缩略图是加照片，点角标才是删——两个命中区分开
+    const del = document.createElement("button");
+    del.className = "photo-del";
+    del.textContent = "✕";
+    del.title = t("photoDel");
+    del.onclick = async (e) => {
+      e.stopPropagation();
+      playSfx("tear"); // 撕纸：照片从库中撕掉
+      try { await deletePhoto(item.id); } catch { /* IndexedDB 失败也照常移出索引 */ }
+      library = library.filter((l) => l.id !== item.id);
+      saveLibrary(library);
+      renderLibrary();
+      toast(t("photoDeleted"));
+    };
+    wrap.append(img, del);
+    box.appendChild(wrap);
+  });
+  // 宫格末尾「＋」即上传入口（通栏按钮省掉）
+  const add = document.createElement("button");
+  add.className = "photo-add";
+  add.textContent = "＋";
+  add.title = t("photoAdd");
+  add.onclick = () => { pendingSlot = null; fileInput.click(); };
+  box.appendChild(add);
+}
+
+const fileInput = document.getElementById("file-input");
+// 点槽位/拖放入槽时记住目标槽；工具栏按钮上传则为 null（按 slotIndex 顺序）
+let pendingSlot = null;
+
+// 上传只进照片库；仅当用户明确点了某张画布（空槽/拖放入画布）时才自动入槽
+async function handleFiles(files, { autoAdd = false } = {}) {
+  for (const f of files) {
+    if (!f.type?.startsWith("image/")) continue;
+    try {
+      const { id, thumb } = await addPhotoFile(f);
+      library.push({ id, thumb });
+      if (autoAdd) {
+        const [mid] = await getPhotoMids([id]);
+        playSfx("drop"); // 照片落纸
+        animatePlace(await addPhotoObject(canvas, mid.mid, id, pendingSlot));
+        pendingSlot = null;
+      }
+    } catch (e) {
+      console.error("photo failed", e);
+    }
+  }
+  saveLibrary(library);
+  renderLibrary();
+}
+
+fileInput.onchange = async () => {
+  // 点槽触发的文件选择（pendingSlot 已记槽）才自动入槽；工具栏上传只进库
+  await handleFiles([...fileInput.files], { autoAdd: pendingSlot !== null });
+  fileInput.value = "";
+};
+fileInput.addEventListener("cancel", () => { pendingSlot = null; });
+
+// 点击空槽（或其提示文字）→ 直接选照片填入该槽
+canvas.on("mouse:down", (e) => {
+  const o = e.target;
+  if (!o || (o.kind !== "slot" && o.kind !== "slot-hint")) return;
+  pendingSlot =
+    canvas
+      .getObjects()
+      .find((s) => s.kind === "slot" && s.slotIndex === o.slotIndex) ?? null;
+  fileInput.click();
+});
+
+// 悬停空槽给手型光标提示可点
+canvas.on("mouse:over", (e) => {
+  if (e.target && (e.target.kind === "slot" || e.target.kind === "slot-hint")) {
+    canvas.setCursor("pointer");
+    canvas.requestRenderAll();
+  }
+});
+canvas.on("mouse:out", (e) => {
+  if (e.target && (e.target.kind === "slot" || e.target.kind === "slot-hint")) {
+    canvas.setCursor("default");
+    canvas.requestRenderAll();
+  }
+});
+
+// 拖图片文件进画布：落点命中空槽就入那个槽，否则按顺序/散放
+function slotAtPoint(clientX, clientY) {
+  const rect = canvas.upperCanvasEl.getBoundingClientRect();
+  const x = ((clientX - rect.left) / rect.width) * canvas.width;
+  const y = ((clientY - rect.top) / rect.height) * canvas.height;
+  const used = new Set(
+    canvas.getObjects().filter((o) => o.kind === "photo").map((o) => o.slotIndex)
+  );
+  return (
+    canvas
+      .getObjects()
+      .filter((o) => o.kind === "slot" && !used.has(o.slotIndex))
+      .find((o) => o.containsPoint(new fabric.Point(x, y))) ?? null
+  );
+}
+
+const stageEl = document.querySelector(".stage");
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => {
+  e.preventDefault();
+  dragDepth++;
+  stageEl?.classList.add("dragging");
+});
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("dragleave", () => {
+  if (--dragDepth <= 0) {
+    dragDepth = 0;
+    stageEl?.classList.remove("dragging");
+  }
+});
+window.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  stageEl?.classList.remove("dragging");
+  const files = [...(e.dataTransfer?.files ?? [])];
+  if (!files.some((f) => f.type?.startsWith("image/"))) return;
+  pendingSlot = slotAtPoint(e.clientX, e.clientY);
+  // 拖入画布意图明确：有槽入槽、无槽自由放置
+  await handleFiles(files, { autoAdd: true });
+});
+
+function nextEmptySlot(c) {
+  // 与 templates.nextEmptySlotIndex 相同逻辑（轻量副本，避免循环依赖）
+  const used = new Set(c.getObjects().filter((o) => o.kind === "photo").map((o) => o.slotIndex));
+  return c.getObjects().find((o) => o.kind === "slot" && !used.has(o.slotIndex)) ?? null;
+}
+
+// ── 贴纸 / 文字 / 背景 / 模板 ─────────────────────────────
+
+function renderStickers() {
+  const grid = document.getElementById("sticker-grid");
+  STICKERS.forEach((s) => {
+    const b = document.createElement("button");
+    const img = document.createElement("img");
+    img.src = s.url;
+    b.appendChild(img);
+    b.onclick = async () => {
+      const im = await fabric.FabricImage.fromURL(s.url);
+      im.set({
+        left: PAGE_W / 2, top: PAGE_H / 2,
+        originX: "center", originY: "center",
+        scaleX: 0.85, scaleY: 0.85,
+        kind: "sticker",
+      });
+      canvas.add(im);
+      canvas.setActiveObject(im);
+      canvas.requestRenderAll();
+      playSfx("slap"); // 贴纸拍上
+      animatePlace(im, { scaleFrom: 0.5 });
+    };
+    grid.appendChild(b);
+  });
+}
+
+// 手写字体两行选择：英文/中文各自选，组合成字体栈——拉丁字符命中英文字体，中文命中中文字体
+// 全部是手写/可爱向——楷体这类「非手写感」的不进选项（2026-12-16 用户裁决）
+const EN_FONTS = {
+  caveat: '"Caveat"',
+  patrick: '"Patrick Hand"',
+  gochi: '"Gochi Hand"',
+};
+const ZH_FONTS = {
+  kuai: '"ZCOOL KuaiLe"', // 快乐体·圆手写（最可爱，默认）
+  msz: '"Ma Shan Zheng"', // 手写楷
+  zmx: '"Zhi Mang Xing"', // 行草
+  lc: '"Long Cang"', // 清秀手写
+};
+const ZH_FONT_NAMES = {
+  en: { kuai: "Kuaile cute", msz: "Kai handwritten", zmx: "Running hand", lc: "Long Cang" },
+  zh: { kuai: "快乐体·可爱", msz: "手写楷书", zmx: "行书", lc: "龙藏体" },
+};
+let enFont = "caveat";
+let zhFont = "kuai";
+// 组合栈：英文在前中文在后（generic cursive 只留栈尾，避免它截胡中文 fallback）
+const currentStack = () => `${EN_FONTS[enFont]}, ${ZH_FONTS[zhFont]}, cursive`;
+
+function addText(kind) {
+  let obj;
+  if (kind === "title") {
+    obj = new fabric.IText("BIG TITLE", {
+      left: PAGE_W / 2, top: 200, originX: "center",
+      fontFamily: currentStack(), fontWeight: "700", fontSize: 100, fill: "#4a4238",
+      kind: "text",
+    });
+  } else if (kind === "note") {
+    obj = new fabric.IText("write something…", {
+      left: PAGE_W / 2, top: PAGE_H / 2, originX: "center",
+      fontFamily: currentStack(), fontSize: 52, fill: "#8a7f6f",
+      kind: "text",
+    });
+  } else if (kind === "date") {
+    obj = new fabric.IText("DEC 2026", {
+      left: PAGE_W / 2, top: PAGE_H / 2, originX: "center",
+      fontFamily: currentStack(), fontWeight: "600", fontSize: 44,
+      fill: "#c25e5e", backgroundColor: "rgba(255,253,248,0.85)", padding: 8,
+      kind: "text",
+    });
+  } else if (kind === "quote") {
+    obj = new fabric.IText('"collect moments, not things"', {
+      left: PAGE_W / 2, top: PAGE_H / 2, originX: "center",
+      fontFamily: '"Patrick Hand", cursive', fontSize: 40, fill: "#5a6b57",
+      textAlign: "center", fontStyle: "italic",
+      kind: "text",
+    });
+  } else if (kind === "highlight") {
+    obj = new fabric.IText("this day mattered", {
+      left: PAGE_W / 2, top: PAGE_H / 2, originX: "center",
+      fontFamily: currentStack(), fontWeight: "600", fontSize: 46, fill: "#4a4238",
+      backgroundColor: "rgba(240, 214, 125, 0.6)", padding: 6,
+      kind: "text",
+    });
+  } else {
+    obj = new fabric.IText("☐ remember to frame this", {
+      left: PAGE_W / 2, top: PAGE_H / 2, originX: "center",
+      fontFamily: currentStack(), fontSize: 44, fill: "#4a4238",
+      kind: "text",
+    });
+  }
+  canvas.add(obj);
+  canvas.setActiveObject(obj);
+  canvas.requestRenderAll();
+}
+
+document.getElementById("btn-title").onclick = () => addText("title");
+document.getElementById("btn-note").onclick = () => addText("note");
+document.getElementById("btn-date").onclick = () => addText("date");
+document.getElementById("btn-quote").onclick = () => addText("quote");
+document.getElementById("btn-highlight").onclick = () => addText("highlight");
+document.getElementById("btn-check").onclick = () => addText("check");
+
+// 字体 swatch 两行（EN/中）：有选中文字改选中，无选中设为后续新增文字的默认组合
+function renderSwatchRow(rowId, fonts, activeKey, sample, names, onPick) {
+  const row = document.getElementById(rowId);
+  row.innerHTML = "";
+  Object.entries(fonts).forEach(([key, family]) => {
+    const b = document.createElement("button");
+    b.className = "font-sw" + (key === activeKey ? " active" : "");
+    b.style.fontFamily = family;
+    b.textContent = sample;
+    b.title = names[lang]?.[key] ?? key;
+    b.onclick = async () => {
+      // canvas 画字需要字体已就绪；Google Fonts 按需切片，先确保加载
+      await document.fonts.load(`20px ${family}`).catch(() => {});
+      onPick(key);
+      const ao = getActive();
+      if (ao?.isType?.("i-text")) {
+        ao.set({ fontFamily: currentStack() });
+        canvas.requestRenderAll();
+        scheduleSave();
+      }
+      renderFontRows(); // 刷新两行的 active 态
+    };
+    row.appendChild(b);
+  });
+}
+
+function renderFontRows() {
+  renderSwatchRow("font-row-en", EN_FONTS, enFont, "Aa", {}, (k) => { enFont = k; });
+  renderSwatchRow("font-row-zh", ZH_FONTS, zhFont, "字", ZH_FONT_NAMES, (k) => { zhFont = k; });
+}
+
+// ── 文字深浅：深色照片背景上一键换浅色（只给一个最合适的浅色，不做色板） ──
+
+const INK_DARK = "#4a4238";
+const INK_LIGHT = "#fffdf8";
+
+function updateInkBtn() {
+  const ao = getActive();
+  const isText = !!ao?.isType?.("i-text");
+  const btn = document.getElementById("btn-ink");
+  btn.disabled = !isText;
+  if (isText) btn.textContent = ao.fill === INK_LIGHT ? t("btnInkDark") : t("btnInkLight");
+}
+
+document.getElementById("btn-ink").onclick = () => {
+  const ao = getActive();
+  if (!ao?.isType?.("i-text")) return;
+  ao.set({ fill: ao.fill === INK_LIGHT ? INK_DARK : INK_LIGHT });
+  canvas.requestRenderAll();
+  scheduleSave();
+  updateInkBtn();
+};
+canvas.on("selection:created", updateInkBtn);
+canvas.on("selection:updated", updateInkBtn);
+canvas.on("selection:cleared", updateInkBtn);
+
+function renderPaperSwatches() {
+  const grid = document.getElementById("bg-grid");
+  const styles = [
+    { id: "kraft", css: "background:#e9d9b8" },
+    { id: "cream", css: "background:#f7f2e6" },
+    {
+      id: "dotgrid",
+      css:
+        "background-color:#fbf6ee;background-image:radial-gradient(circle,rgba(197,110,110,0.35) 1.6px,transparent 1.6px);background-size:14px 14px;",
+    },
+    {
+      id: "grid",
+      css:
+        "background-color:#faf7f0;background-image:linear-gradient(rgba(150,160,175,0.28) 1px,transparent 1px),linear-gradient(90deg,rgba(150,160,175,0.28) 1px,transparent 1px);background-size:8px 8px;",
+    },
+    {
+      id: "ruled",
+      css:
+        "background-color:#fdfbf5;background-image:repeating-linear-gradient(transparent,transparent 5px,rgba(140,150,170,0.32) 5px,rgba(140,150,170,0.32) 6px);",
+    },
+    { id: "pink", css: "background:#f7e8e4" },
+    { id: "blue", css: "background:#e4ecf2" },
+    { id: "sage", css: "background:#e8eddf" },
+  ];
+  styles.forEach((s) => {
+    const b = document.createElement("button");
+    b.innerHTML = `<div class="swatch" style="${s.css}"></div>`;
+    b.onclick = async () => {
+      const bg = await fabric.FabricImage.fromURL(textures[s.id]);
+      bg.set({ left: 0, top: 0, selectable: false, evented: false });
+      canvas.backgroundImage = bg;
+      canvas.requestRenderAll();
+      scheduleSave();
+    };
+    grid.appendChild(b);
+  });
+}
+
+function renderTemplateSwatches() {
+  const grid = document.getElementById("tpl-grid");
+  grid.innerHTML = ""; // 可重入：语言切换时重渲染，不清空会重复追加
+  TEMPLATES.forEach((tpl) => {
+    const b = document.createElement("button");
+    b.innerHTML = `${tpl.mini}<div class="tpl-mini">${tpl.label[lang] ?? tpl.label.en}</div>`;
+    b.onclick = async () => {
+      if (!(await confirmRedoPage())) return;
+      // 重做本页但复用照片：按页面上位置排序，依次填进新模板空槽（无槽时散放，照片不丢）
+      const photoIds = canvas
+        .getObjects()
+        .filter((o) => o.kind === "photo" && o.photoId)
+        .sort((a, b) => a.top - b.top || a.left - b.left)
+        .map((o) => o.photoId);
+      suppressHistory = true;
+      await applyTemplate(canvas, tpl.id, textures.cream);
+      // 空页换模板：槽位错峰浮现（50ms 间隔），元素像被逐个摆上去
+      canvas.getObjects().filter((o) => o.kind === "slot").forEach((s, i) => {
+        setTimeout(() => animatePlace(s), i * 50);
+      });
+      for (const pid of photoIds) {
+        const [mid] = await getPhotoMids([pid]);
+        if (mid) await addPhotoObject(canvas, mid.mid, pid);
+      }
+      suppressHistory = false;
+      saveCurrentPage();
+      // 历史入栈交给槽位动画收尾的 pushHistoryNow：此处推会是动画中间态
+      toast(photoIds.length ? t("toastRefilled") : t("toastTemplate"));
+    };
+    grid.appendChild(b);
+  });
+}
+
+// ── 换模板确认：页面有用户内容时先问，空白模板直接换 ──────
+
+function hasUserContent() {
+  return canvas.getObjects().some(
+    (o) =>
+      o.kind === "photo" ||
+      o.kind === "sticker" ||
+      o.kind === "text" ||
+      (o.type === "image" && !o.kind) // 存量数据无标记的贴纸/胶带，宁可多问一次
+  );
+}
+
+function confirmRedoPage() {
+  if (!hasUserContent()) return Promise.resolve(true);
+  return askConfirm(t("cfH"), t("cfP"), t("cfYes"), t("cfNo"));
+}
+
+// ── 对象操作 ──────────────────────────────────────────────
+
+function getActive() {
+  return canvas.getActiveObject();
+}
+
+document.getElementById("btn-up").onclick = () => {
+  const ao = getActive();
+  if (ao) { canvas.bringObjectForward(ao); canvas.requestRenderAll(); scheduleSave(); }
+};
+document.getElementById("btn-down").onclick = () => {
+  const ao = getActive();
+  if (ao) { canvas.sendObjectBackwards(ao); canvas.requestRenderAll(); scheduleSave(); }
+};
+// 置顶/置底：照片盖住下层文本时，先置顶文本（或置底照片）就能再选中它
+document.getElementById("btn-front").onclick = () => {
+  const ao = getActive();
+  if (ao) { canvas.bringObjectToFront(ao); canvas.requestRenderAll(); scheduleSave(); }
+};
+document.getElementById("btn-back").onclick = () => {
+  const ao = getActive();
+  if (ao) { canvas.sendObjectToBack(ao); canvas.requestRenderAll(); scheduleSave(); }
+};
+document.getElementById("btn-del").onclick = deleteActive;
+
+// ── 手绘感入场动效：元素像被手拍上去——淡入 + 微角度摇摆回弹，中心原点对象带缩放过冲 ──
+
+let placeAnims = 0; // 计数防并发：先结束的动画不能提前放开另一个动画的存档闸
+let placeGen = 0;   // 代际：restoreState 清画布重建对象后，在跑的动画全部作废（对象引用已不在画布）
+
+function animatePlace(obj, { scaleFrom = 0 } = {}) {
+  const dur = 230;
+  const endAngle = obj.angle ?? 0;
+  const endSX = obj.scaleX ?? 1;
+  const endSY = obj.scaleY ?? 1;
+  // 非中心原点的对象（入槽照片 origin 左上）缩放会移位，只做淡入+摇摆
+  const canScale = scaleFrom > 0 && obj.originX === "center" && obj.originY === "center";
+  const t0 = performance.now();
+  const myGen = placeGen;
+  placeAnims++;
+  suppressSave = true;
+  suppressHistory = true; // 动画中间态（angle/scale 过冲值）不进撤销栈——否则 undo 恢复出的是带贴纸的中间态
+  const step = (now) => {
+    if (myGen !== placeGen) return; // 画布已被恢复流程重建：静默退出，不收尾不改对象
+    const k = Math.min(1, (now - t0) / dur);
+    // easeOutBack：过冲回弹，摇摆感来自角度先欠后过的弧线
+    const c1 = 1.70158;
+    const e = 1 + (c1 + 1) * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2);
+    obj.set({
+      opacity: Math.min(1, k * 1.7),
+      angle: endAngle + (1 - e) * -2.4,
+      ...(canScale ? { scaleX: endSX - (1 - e) * (endSX - scaleFrom), scaleY: endSY - (1 - e) * (endSY - scaleFrom) } : {}),
+    });
+    canvas.requestRenderAll();
+    if (k < 1) {
+      requestAnimationFrame(step);
+    } else {
+      obj.set({ opacity: 1, angle: endAngle, scaleX: endSX, scaleY: endSY });
+      obj.setCoords?.();
+      canvas.requestRenderAll();
+      placeAnims--;
+      if (placeAnims === 0) {
+        suppressSave = false;
+        suppressHistory = false;
+        clearTimeout(histTimer); // 动画期间泄漏的 debounce（若有）作废
+        pushHistoryNow(); // 动画压住了中间态历史，结束补推一次终态快照
+        scheduleSave(); // 动画压住了中间态存档，结束补一次终态
+      }
+    }
+  };
+  requestAnimationFrame(step);
+}
+
+function deleteActive() {
+  const ao = getActive();
+  if (!ao) return;
+  if (ao.isType?.("i-text") && ao.isEditing) return;
+  const targets = ao.getObjects?.() ?? [ao];
+  canvas.remove(...targets);
+  canvas.discardActiveObject();
+  canvas.requestRenderAll();
+  playSfx("tear"); // 撕纸：元素被撕掉
+  scheduleSave();
+}
+
+window.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, textarea")) return;
+  const ao = getActive();
+  const editing = ao && ao.isType?.("i-text") && ao.isEditing;
+  // ⌘Z / ⌘⇧Z / ⌘Y 撤销重做（文字编辑中交给 fabric 内部）
+  if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === "z") { e.preventDefault(); if (!editing) e.shiftKey ? redo() : undo(); return; }
+    if (k === "y") { e.preventDefault(); if (!editing) redo(); return; }
+    return;
+  }
+  if (e.key !== "Delete" && e.key !== "Backspace") return;
+  if (ao && !editing) {
+    deleteActive();
+    e.preventDefault();
+  }
+});
+
+document.getElementById("btn-undo").onclick = () => undo();
+document.getElementById("btn-redo").onclick = () => redo();
+
+// ── 自动排布（规则式 / AI 增强）──────────────────────────
+
+function anyUserContentAnywhere() {
+  return pages.map((_, i) => localStorage.getItem(pageKey(i))).some(Boolean);
+}
+
+function confirmAutoLayout() {
+  if (!anyUserContentAnywhere()) return Promise.resolve(true);
+  return askConfirm(t("alAllH"), t("alAllP"), t("alAllYes"), t("cfNo"));
+}
+
+// 照片几何（不用 getBoundingRect：coords 未就绪时返回 NaN，存档变 null 再加载即崩）
+function photoBox(img) {
+  const w = (img.width ?? 0) * (img.scaleX ?? 1);
+  const h = (img.height ?? 0) * (img.scaleY ?? 1);
+  const cx = img.originX === "center" ? img.left : (img.left ?? 0) + w / 2;
+  const cy = img.originY === "center" ? img.top : (img.top ?? 0) + h / 2;
+  return { cx, cy, w, h };
+}
+
+// 把 caption 贴在照片下方
+function addCaption(img, text) {
+  const { cx, cy, w, h } = photoBox(img);
+  const tObj = new fabric.IText(text, {
+    left: Math.min(Math.max(cx, 80), PAGE_W - 80),
+    top: Math.min(cy + h / 2 + 28, PAGE_H - 40),
+    originX: "center", originY: "top",
+    fontFamily: currentStack(), fontSize: 34, fill: "#8a7f6f",
+    angle: (Math.random() - 0.5) * 4,
+    kind: "text",
+  });
+  // 距两侧页缘的可用宽度随中心位置变化，动态算
+  fitText(tObj, 2 * Math.min(tObj.left, PAGE_W - tObj.left) - 24, 22);
+  canvas.add(tObj);
+}
+
+// 超宽文字自适应：先按比例缩字号，到下限仍超宽则截尾加省略号（AI 文案长度不可控）
+function fitText(t, maxW, minSize = 22) {
+  if (t.width > maxW) {
+    t.set({ fontSize: Math.max(minSize, Math.floor(t.fontSize * (maxW / t.width))) });
+  }
+  while (t.width > maxW && t.text.length > 10) {
+    t.set({ text: t.text.slice(0, -2).trimEnd().replace(/…$/, "") + "…" });
+  }
+}
+
+async function addDecor(stickerId, img) {
+  const s = STICKERS.find((x) => x.id === stickerId);
+  if (!s) return;
+  const decor = await fabric.FabricImage.fromURL(s.url);
+  const { cx, cy, w, h } = photoBox(img);
+  // 尺寸归一化：拍立得 280×330、tape 300×48、star 120×120 量级悬殊，统一 scale 0.5 会让拍立得成巨块
+  const ds = Math.min(0.5, 140 / Math.max(decor.width, decor.height));
+  const dw = decor.width * ds;
+  const dh = decor.height * ds;
+  decor.set({
+    // 整个压在照片右上角内侧（手帐贴角效果）：中心留出贴纸半高，不伸出照片压页面文字
+    left: cx + w / 2 - dw / 2 - 10,
+    top: Math.max(cy - h / 2 + dh / 2 + 10, 20),
+    originX: "center", originY: "center",
+    scaleX: ds, scaleY: ds,
+    angle: (Math.random() - 0.5) * 10,
+    kind: "sticker",
+    shadow: new fabric.Shadow({ color: "rgba(0,0,0,0.12)", blur: 4, offsetX: 1, offsetY: 2 }),
+  });
+  canvas.add(decor);
+}
+
+// 改页面标题（排除 slot-hint 占位字）；AI 文案长度不可控，超页宽自动缩字号/截断
+function setTemplateHeading(title, subtitle) {
+  const texts = canvas
+    .getObjects()
+    .filter((o) => o.isType?.("i-text") && o.kind !== "slot-hint");
+  if (title && texts[0]) {
+    texts[0].set({ text: title });
+    fitText(texts[0], PAGE_W - 80, 48);
+  }
+  if (subtitle && texts[1]) {
+    texts[1].set({ text: subtitle });
+    fitText(texts[1], PAGE_W - 80, 24);
+  }
+}
+
+async function runAutoLayout() {
+  if (!library.length) {
+    toast(t("alNoPhotos"));
+    return;
+  }
+  if (!(await confirmAutoLayout())) return;
+
+  showBusy(t("busyLayout"));
+
+  // AI 增强：有 KEY 则识别照片内容；失败回退规则式（原因透传到完成提示）
+  let ai = null;
+  let aiFail = null;
+  if (getAISettings()) {
+    showBusy(t("busyAI"));
+    try {
+      ai = await aiAnnotate(
+        library.map((l) => ({ id: l.id, thumb: l.thumb })),
+        DECOR_IDS
+      );
+    } catch (e) {
+      // fetch 网络层失败（CORS/断网）只会报 Failed to fetch，翻译成可操作的提示
+      aiFail = e instanceof TypeError
+        ? "network/CORS blocked — check Base URL"
+        : String(e?.message ?? e).slice(0, 80);
+      console.warn("AI annotate failed", e);
+    }
+  }
+
+  const plan = planPages(library.map((l) => l.id), pages.length);
+  let captionSeq = 0;
+  for (const { page, tpl, photoIds } of plan) {
+    await switchPage(page, { force: true });
+    suppressHistory = true;
+    await applyTemplate(canvas, tpl, textures.cream);
+    suppressHistory = false;
+
+    if (ai && page === 0) setTemplateHeading(ai.title, ai.subtitle);
+
+    const placed = [];
+    for (const id of photoIds) {
+      const [mid] = await getPhotoMids([id]);
+      if (!mid) continue;
+      const img = await addPhotoObject(canvas, mid.mid, id);
+      placed.push(img);
+      const note = ai?.captions.get(id);
+      addCaption(img, note?.caption || ruleCaption(captionSeq));
+      captionSeq++;
+      const decorId = note?.sticker || ruleSticker(captionSeq);
+      if (decorId && placed.length <= 2) await addDecor(decorId, img);
+    }
+    // 时光轴 "say something…" 占位补上与同槽照片配套的批注
+    for (const hint of canvas.getObjects().filter((o) => o.kind === "slot-note")) {
+      const photo = placed.find((p) => p.slotIndex === hint.slotIndex);
+      if (!photo) continue;
+      const note = ai?.captions.get(photo.photoId);
+      hint.set({ text: note?.caption || ruleCaption(captionSeq++) });
+      fitText(hint, PAGE_W - hint.left - 30, 24); // 批注在槽右侧窄条区，超宽会出页缘
+    }
+    // AI 副标题只上封面：timeline/collage 无副标题槽位，盲目按文字序号找会覆盖照片批注
+    pushHistoryNow();
+    saveCurrentPage();
+  }
+  await switchPage(0, { force: true, silent: true }); // init 加载不播翻页声
+  hideBusy();
+  if (aiFail) toast(`${t("alAIFail")} (${aiFail})`, 12000); // 失败原因要留够时间看
+  else toast(ai ? t("alDoneAI") : t("alDone"));
+}
+
+document.getElementById("btn-auto").onclick = () => runAutoLayout();
+
+// ── 设置弹层（语言 / AI / 版本 / 购买状态） ────────────────
+
+const settingsModal = document.getElementById("modal-settings");
+function openSettings() {
+  const cfg = getAISettings();
+  document.getElementById("ai-base").value = cfg?.baseURL ?? "";
+  document.getElementById("ai-model").value = cfg?.model ?? "";
+  document.getElementById("ai-key").value = cfg?.key ?? "";
+  settingsModal.classList.add("show");
+}
+document.getElementById("btn-settings").onclick = openSettings;
+document.getElementById("btn-settings-close").onclick = () => settingsModal.classList.remove("show");
+settingsModal.onclick = (e) => { if (e.target === settingsModal) settingsModal.classList.remove("show"); };
+// 语言切换：就地换词典重渲染（弹窗保持打开），偏好存 localStorage、URL 同步不触发重载
+function setLang(next) {
+  if (lang === next) return;
+  lang = next;
+  localStorage.setItem("shibook:lang", next);
+  document.documentElement.lang = next === "zh" ? "zh-CN" : "en";
+  const url = new URL(location.href);
+  if (next === "zh") url.searchParams.set("lang", "zh");
+  else url.searchParams.delete("lang");
+  history.replaceState(null, "", url);
+  applyI18n();
+  renderTabs();
+  renderTemplateSwatches();
+}
+document.getElementById("btn-lang-en").onclick = () => setLang("en");
+document.getElementById("btn-lang-zh").onclick = () => setLang("zh");
+// 购买状态：试用 → 打开付费弹窗（与顶栏去水印按钮同一入口）
+document.getElementById("btn-license-unlock").onclick = () => {
+  settingsModal.classList.remove("show");
+  document.getElementById("modal-paid").classList.add("show");
+};
+document.getElementById("btn-ai-save").onclick = () => {
+  saveAISettings({
+    baseURL: document.getElementById("ai-base").value.trim() || "https://api.openai.com/v1",
+    model: document.getElementById("ai-model").value.trim() || "gpt-4o-mini",
+    key: document.getElementById("ai-key").value.trim(),
+  });
+  settingsModal.classList.remove("show");
+  toast(t("aiSaved"));
+};
+document.getElementById("btn-ai-clear").onclick = () => {
+  saveAISettings(null);
+  document.getElementById("ai-key").value = "";
+  settingsModal.classList.remove("show");
+  toast(t("aiCleared"));
+};
+
+// ── 导出（整本 PDF，可勾选页面）/ 付费 ────────────────────
+
+const exportModal = document.getElementById("modal-export");
+
+document.getElementById("btn-export").onclick = () => {
+  saveCurrentPage(); // 当前页立即落档，勾选列表才反映最新内容
+  const list = document.getElementById("export-pages");
+  list.innerHTML = "";
+  for (let i = 0; i < pages.length; i++) {
+    const has = !!localStorage.getItem(pageKey(i));
+    const row = document.createElement("label");
+    row.className = "page-row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = i;
+    cb.checked = has;
+    row.appendChild(cb);
+    row.appendChild(document.createTextNode(t("tabs")[i]));
+    if (!has) {
+      const tag = document.createElement("span");
+      tag.className = "empty-tag";
+      tag.textContent = t("exEmpty");
+      row.appendChild(tag);
+    }
+    list.appendChild(row);
+  }
+  exportModal.classList.add("show");
+};
+document.getElementById("btn-export-close").onclick = () => exportModal.classList.remove("show");
+exportModal.onclick = (e) => { if (e.target === exportModal) exportModal.classList.remove("show"); };
+
+document.getElementById("btn-export-go").onclick = async () => {
+  const picked = [...exportModal.querySelectorAll("#export-pages input:checked")]
+    .map((cb) => +cb.value);
+  if (!picked.length) {
+    toast(t("exNoPages"));
+    return;
+  }
+  exportModal.classList.remove("show");
+  const overlay = document.getElementById("export-overlay");
+  const progress = document.getElementById("export-progress");
+  overlay.hidden = false;
+  const snapshot = canvas.toObject(EXTRA_PROPS); // 导完恢复现场
+  try {
+    const doc = new jsPDF({ unit: "mm", format: "a5", orientation: "portrait" });
+    for (let n = 0; n < picked.length; n++) {
+      const i = picked[n];
+      progress.textContent = `${t("exExporting")} ${n + 1}/${picked.length}`;
+      const raw = localStorage.getItem(pageKey(i));
+      if (raw) await restoreState(JSON.parse(raw));
+      const img = await exportPageImage(canvas, {
+        watermark: true,
+        type: "jpeg",
+        quality: 0.92,
+      });
+      if (n > 0) doc.addPage();
+      doc.addImage(img, "JPEG", 0, 0, 148, 210);
+    }
+    await restoreState(snapshot);
+    download(doc.output("datauristring"), "shibook.pdf");
+    toast(t("toastExported"));
+  } finally {
+    overlay.hidden = true;
+  }
+};
+
+const modal = document.getElementById("modal-paid");
+// 顶栏只留一个「导出」；去水印入口在 Settings → License 的 Unlock 按钮
+document.getElementById("btn-paid-close").onclick = () => modal.classList.remove("show");
+modal.onclick = (e) => { if (e.target === modal) modal.classList.remove("show"); };
+document.getElementById("btn-paid-go").onclick = () => {
+  toast(t("toastPaid"));
+  modal.classList.remove("show");
+};
+
+// ── toast ─────────────────────────────────────────────────
+
+let toastTimer = null;
+function toast(msg, ms = 2200) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), ms);
+}
+
+// 整本级操作的忙碌遮罩（AI 识别 / 自动排布）：有反馈才不会像卡死
+const busyOverlay = document.getElementById("busy-overlay");
+function showBusy(msg) {
+  document.getElementById("busy-text").textContent = msg;
+  busyOverlay.hidden = false;
+}
+function hideBusy() {
+  busyOverlay.hidden = true;
+}
+
+// ── 启动 ──────────────────────────────────────────────────
+
+applyI18n();
+renderTabs();
+renderLibrary();
+renderStickers();
+renderPaperSwatches();
+renderTemplateSwatches();
+renderFontRows();
+fitZoom();
+
+async function init() {
+  await document.fonts.ready;
+  const raw0 = localStorage.getItem(pageKey(0));
+  if (raw0) {
+    // 上次会话的封面存档优先恢复，刷新不丢稿
+    try {
+      await restoreState(JSON.parse(raw0));
+    } catch {
+      await applyTemplate(canvas, "cover", textures.kraft);
+    }
+  } else {
+    await applyTemplate(canvas, "cover", textures.kraft);
+  }
+  pages[0].loaded = true;
+  pushHistoryNow();
+  canvas.requestRenderAll();
+  // headless 冒烟断言口（无害，保留）
+  window.__shibook = {
+    canvas,
+    currentRef: () => current,
+    switchPage,
+    undo,
+    redo,
+    pagesState: () => pages[current]?.undo?.length,
+    dbgPages: () => pages[current],
+    fabricImageFromURL: (url) => fabric.FabricImage.fromURL(url),
+    fabric,
+  };
+}
+init();

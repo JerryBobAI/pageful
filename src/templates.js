@@ -1,0 +1,380 @@
+// 页面模板 + 规则式自动排版（草稿先行，用户再自由调）
+// 槽位 = 虚线占位 Rect(kind:"slot", slotIndex:n) + 提示文字；照片到达时按 slotIndex 填入
+
+import * as fabric from "fabric";
+import { PAGE_W, PAGE_H } from "./textures.js";
+import { STICKERS } from "./stickers.js";
+
+const TAPE_URLS = {
+  red: STICKERS.find((s) => s.id === "tape-red").url,
+  yellow: STICKERS.find((s) => s.id === "tape-yellow").url,
+  blue: STICKERS.find((s) => s.id === "tape-blue").url,
+  date: STICKERS.find((s) => s.id === "tape-date").url,
+};
+
+const FONT_HAND = '"Caveat", cursive';
+
+function slotRect({ x, y, w, h, tilt = 0, slotIndex }) {
+  return new fabric.Rect({
+    left: x, top: y, width: w, height: h,
+    angle: tilt,
+    fill: "rgba(255,255,255,0.4)",
+    stroke: "#b5a488",
+    strokeWidth: 2.5,
+    strokeDashArray: [14, 10],
+    rx: 4, ry: 4,
+    selectable: false, evented: true,
+    kind: "slot", slotIndex,
+  });
+}
+
+function slotHint({ x, y, w, h, tilt = 0, slotIndex, text = "photo here" }) {
+  return new fabric.IText(text, {
+    left: x + w / 2, top: y + h / 2,
+    angle: tilt,
+    originX: "center", originY: "center",
+    fontFamily: FONT_HAND, fontSize: 38, fill: "#b5a488",
+    selectable: false, evented: true,
+    kind: "slot-hint", slotIndex,
+  });
+}
+
+async function addTape(canvas, url, { x, y, angle, scale = 1 }) {
+  const img = await fabric.FabricImage.fromURL(url);
+  img.set({
+    left: x, top: y, angle,
+    scaleX: scale, scaleY: scale,
+    originX: "center", originY: "center",
+    shadow: new fabric.Shadow({ color: "rgba(0,0,0,0.12)", blur: 4, offsetX: 1, offsetY: 2 }),
+    kind: "tape",
+  });
+  canvas.add(img);
+  return img;
+}
+
+function addTitle(canvas, text, { x, y, size = 96, angle = 0, originX = "center" }) {
+  const t = new fabric.IText(text, {
+    left: x, top: y,
+    originX, originY: "center",
+    angle,
+    fontFamily: FONT_HAND, fontWeight: "700", fontSize: size, fill: "#4a4238",
+    editable: true,
+  });
+  canvas.add(t);
+  return t;
+}
+
+function addDateBadge(canvas, text, { x, y, angle = 0 }) {
+  const t = new fabric.IText(text, {
+    left: x, top: y,
+    originX: "center", originY: "center",
+    angle,
+    fontFamily: FONT_HAND, fontSize: 40, fontWeight: "600",
+    fill: "#c25e5e",
+    backgroundColor: "rgba(255,253,248,0.85)",
+    editable: true,
+    padding: 8,
+  });
+  canvas.add(t);
+  return t;
+}
+
+// ── 三个模板 ──────────────────────────────────────────────
+
+async function tplCover(canvas) {
+  addTitle(canvas, "OUR 2026", { x: PAGE_W / 2, y: 210, size: 110 });
+  addTitle(canvas, "a little book of us", { x: PAGE_W / 2, y: 300, size: 46 });
+  addDateBadge(canvas, "· FAMILY MEMORIES ·", { x: PAGE_W / 2, y: 1090 });
+  canvas.add(slotRect({ x: 130, y: 380, w: 614, h: 560, tilt: -1.5, slotIndex: 0 }));
+  canvas.add(slotHint({ x: 130, y: 380, w: 614, h: 560, tilt: -1.5, slotIndex: 0 }));
+  await addTape(canvas, TAPE_URLS.date, { x: PAGE_W / 2, y: 120, angle: -3, scale: 1 });
+  await addTape(canvas, TAPE_URLS.red, { x: 200, y: 960, angle: 42, scale: 0.8 });
+}
+
+async function tplTimeline(canvas) {
+  // 左侧时间轴竖虚线
+  const axis = new fabric.Line([110, 140, 110, 1100], {
+    stroke: "#c9a27a", strokeWidth: 3, strokeDashArray: [12, 10],
+    selectable: false, evented: false,
+  });
+  canvas.add(axis);
+  const slots = [
+    { y: 170, label: "JAN" },
+    { y: 510, label: "JUN" },
+    { y: 850, label: "DEC" },
+  ];
+  slots.forEach((s, i) => {
+    canvas.add(
+      slotRect({ x: 190, y: s.y, w: 430, h: 280, tilt: i % 2 === 0 ? -2 : 2, slotIndex: i })
+    );
+    canvas.add(
+      slotHint({ x: 190, y: s.y, w: 430, h: 280, tilt: i % 2 === 0 ? -2 : 2, slotIndex: i })
+    );
+    canvas.add(
+      new fabric.IText(s.label, {
+        left: 130, top: s.y + 130,
+        fontFamily: FONT_HAND, fontSize: 54, fontWeight: "700", fill: "#c25e5e",
+        angle: -90, originX: "center", originY: "center",
+        editable: true,
+      })
+    );
+    canvas.add(
+      new fabric.IText("say something…", {
+        left: 660, top: s.y + 240,
+        angle: i % 2 === 0 ? -2 : 2,
+        fontFamily: FONT_HAND, fontSize: 40, fill: "#8a7f6f",
+        editable: true,
+        kind: "slot-note", slotIndex: i,
+      })
+    );
+  });
+  await addTape(canvas, TAPE_URLS.blue, { x: PAGE_W / 2, y: 70, angle: 2, scale: 0.9 });
+}
+
+async function tplCollage(canvas) {
+  // 标题放页面顶部：底部被 4 槽照片占满，照片 caption（槽底+28px）会撞进标题区
+  addTitle(canvas, "little moments", { x: PAGE_W / 2, y: 64, size: 64, angle: -1.5 });
+  const slots = [
+    { x: 110, y: 170, tilt: -4 },
+    { x: 470, y: 220, tilt: 3 },
+    { x: 150, y: 620, tilt: 2.5 },
+    { x: 490, y: 680, tilt: -3 },
+  ];
+  slots.forEach((s, i) => {
+    canvas.add(slotRect({ x: s.x, y: s.y, w: 300, h: 380, tilt: s.tilt, slotIndex: i }));
+    canvas.add(slotHint({ x: s.x, y: s.y, w: 300, h: 380, tilt: s.tilt, slotIndex: i }));
+  });
+  await addTape(canvas, TAPE_URLS.yellow, { x: 680, y: 60, angle: -6, scale: 0.7 });
+  await addTape(canvas, TAPE_URLS.red, { x: 620, y: 1080, angle: 5, scale: 0.7 });
+}
+
+// 模板按钮 mini 示意图（66×94 ≈ A5 竖版比例），虚线框与页面上槽位风格呼应
+const MINI_COVER = `<svg class="tpl-thumb" viewBox="0 0 66 94" xmlns="http://www.w3.org/2000/svg">
+  <rect x="16" y="10" width="34" height="5" rx="2.5" fill="#4a4238" opacity="0.7"/>
+  <rect x="23" y="19" width="20" height="3" rx="1.5" fill="#8a7f6f" opacity="0.8"/>
+  <rect x="10" y="30" width="46" height="44" rx="2" fill="none" stroke="#b5a488" stroke-width="1.6" stroke-dasharray="4 3"/>
+  <rect x="24" y="83" width="18" height="3" rx="1.5" fill="#c25e5e"/>
+</svg>`;
+
+const MINI_TIMELINE = `<svg class="tpl-thumb" viewBox="0 0 66 94" xmlns="http://www.w3.org/2000/svg">
+  <line x1="13" y1="10" x2="13" y2="84" stroke="#c9a27a" stroke-width="1.6" stroke-dasharray="4 3"/>
+  <circle cx="13" cy="23" r="2.2" fill="#c25e5e"/>
+  <circle cx="13" cy="47" r="2.2" fill="#c25e5e"/>
+  <circle cx="13" cy="71" r="2.2" fill="#c25e5e"/>
+  <rect x="22" y="13" width="34" height="20" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <rect x="22" y="37" width="34" height="20" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <rect x="22" y="61" width="34" height="20" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3"/>
+</svg>`;
+
+const MINI_COLLAGE = `<svg class="tpl-thumb" viewBox="0 0 66 94" xmlns="http://www.w3.org/2000/svg">
+  <rect x="8" y="10" width="26" height="32" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3" transform="rotate(-3 21 26)"/>
+  <rect x="34" y="16" width="24" height="30" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3" transform="rotate(3 46 31)"/>
+  <rect x="10" y="50" width="24" height="30" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3" transform="rotate(2 22 65)"/>
+  <rect x="36" y="54" width="22" height="28" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3" transform="rotate(-3 47 68)"/>
+</svg>`;
+
+async function tplPolaroid(canvas) {
+  // 拍立得墙：白底大框垫在照片槽下，底部留白写 caption
+  addTitle(canvas, "captured", { x: PAGE_W / 2, y: 96, size: 72, angle: -1 });
+  const frames = [
+    { x: 130, y: 200, w: 540, h: 460, tilt: -3, i: 0 },
+    { x: 260, y: 700, w: 540, h: 460, tilt: 2.5, i: 1 },
+  ];
+  for (const f of frames) {
+    const pad = 26, capH = 72;
+    canvas.add(new fabric.Rect({
+      left: f.x - pad, top: f.y - pad,
+      width: f.w + pad * 2, height: f.h + pad * 2 + capH,
+      angle: f.tilt, fill: "#fffdf8",
+      stroke: "#d8cfc0", strokeWidth: 2, rx: 3, ry: 3,
+      selectable: false, evented: false,
+      shadow: new fabric.Shadow({ color: "rgba(0,0,0,0.14)", blur: 8, offsetX: 2, offsetY: 4 }),
+    }));
+    canvas.add(slotRect({ x: f.x, y: f.y, w: f.w, h: f.h, tilt: f.tilt, slotIndex: f.i }));
+    canvas.add(slotHint({ x: f.x, y: f.y, w: f.w, h: f.h, tilt: f.tilt, slotIndex: f.i }));
+  }
+  await addTape(canvas, TAPE_URLS.red, { x: 180, y: 220, angle: -38, scale: 0.7 });
+  await addTape(canvas, TAPE_URLS.blue, { x: 680, y: 740, angle: 40, scale: 0.7 });
+}
+
+async function tplJournal(canvas) {
+  // 日记页：大虚线注记框（横线）+ 底部两小照片槽
+  addDateBadge(canvas, "· DEC 2026 ·", { x: PAGE_W / 2, y: 96 });
+  addTitle(canvas, "today I want to remember", { x: PAGE_W / 2, y: 176, size: 44 });
+  canvas.add(new fabric.Rect({
+    left: 90, top: 230, width: 694, height: 540,
+    fill: "rgba(255,255,255,0.55)", stroke: "#c9a27a", strokeWidth: 3,
+    strokeDashArray: [12, 9], rx: 14, ry: 14,
+    selectable: false, evented: false,
+  }));
+  for (let y = 306; y < 740; y += 56) {
+    canvas.add(new fabric.Line([130, y, 744, y], {
+      stroke: "#d9d0bf", strokeWidth: 2, selectable: false, evented: false,
+    }));
+  }
+  canvas.add(slotRect({ x: 110, y: 810, w: 300, h: 300, tilt: -2.5, slotIndex: 0 }));
+  canvas.add(slotHint({ x: 110, y: 810, w: 300, h: 300, tilt: -2.5, slotIndex: 0 }));
+  canvas.add(slotRect({ x: 470, y: 822, w: 300, h: 300, tilt: 2, slotIndex: 1 }));
+  canvas.add(slotHint({ x: 470, y: 822, w: 300, h: 300, tilt: 2, slotIndex: 1 }));
+  await addTape(canvas, TAPE_URLS.yellow, { x: PAGE_W / 2, y: 40, angle: -2, scale: 0.8 });
+}
+
+async function tplGrid(canvas) {
+  // 四宫格：整齐 2×2 微倾，与 collage 的错落区分
+  addTitle(canvas, "moments × 4", { x: PAGE_W / 2, y: 96, size: 64, angle: -1 });
+  const cells = [
+    { x: 122, y: 190, tilt: -1.5, i: 0 },
+    { x: 460, y: 198, tilt: 1.5, i: 1 },
+    { x: 118, y: 640, tilt: 1, i: 2 },
+    { x: 462, y: 648, tilt: -1, i: 3 },
+  ];
+  cells.forEach((c) => {
+    canvas.add(slotRect({ x: c.x, y: c.y, w: 300, h: 380, tilt: c.tilt, slotIndex: c.i }));
+    canvas.add(slotHint({ x: c.x, y: c.y, w: 300, h: 380, tilt: c.tilt, slotIndex: c.i }));
+  });
+  await addTape(canvas, TAPE_URLS.date, { x: PAGE_W / 2, y: 40, angle: 2, scale: 0.9 });
+}
+
+const MINI_POLAROID = `<svg class="tpl-thumb" viewBox="0 0 66 94" xmlns="http://www.w3.org/2000/svg">
+  <rect x="18" y="10" width="30" height="4" rx="2" fill="#4a4238" opacity="0.7"/>
+  <rect x="8" y="20" width="30" height="38" rx="2" fill="#fffdf8" stroke="#d8cfc0" stroke-width="1.5" transform="rotate(-3 23 39)"/>
+  <rect x="12" y="24" width="22" height="22" fill="#eee7da" transform="rotate(-3 23 39)"/>
+  <rect x="30" y="50" width="28" height="36" rx="2" fill="#fffdf8" stroke="#d8cfc0" stroke-width="1.5" transform="rotate(3 44 68)"/>
+  <rect x="34" y="54" width="20" height="20" fill="#eee7da" transform="rotate(3 44 68)"/>
+</svg>`;
+
+const MINI_JOURNAL = `<svg class="tpl-thumb" viewBox="0 0 66 94" xmlns="http://www.w3.org/2000/svg">
+  <rect x="20" y="8" width="26" height="4" rx="2" fill="#c25e5e" opacity="0.8"/>
+  <rect x="8" y="16" width="50" height="34" rx="4" fill="none" stroke="#c9a27a" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <line x1="14" y1="26" x2="52" y2="26" stroke="#d9d0bf" stroke-width="1.5"/>
+  <line x1="14" y1="34" x2="52" y2="34" stroke="#d9d0bf" stroke-width="1.5"/>
+  <line x1="14" y1="42" x2="44" y2="42" stroke="#d9d0bf" stroke-width="1.5"/>
+  <rect x="8" y="56" width="24" height="26" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3" transform="rotate(-2 20 69)"/>
+  <rect x="36" y="57" width="24" height="26" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3" transform="rotate(2 48 70)"/>
+</svg>`;
+
+const MINI_GRID = `<svg class="tpl-thumb" viewBox="0 0 66 94" xmlns="http://www.w3.org/2000/svg">
+  <rect x="18" y="8" width="30" height="4" rx="2" fill="#4a4238" opacity="0.7"/>
+  <rect x="8" y="18" width="24" height="32" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3" transform="rotate(-1.5 20 34)"/>
+  <rect x="36" y="19" width="24" height="32" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3" transform="rotate(1.5 48 35)"/>
+  <rect x="9" y="54" width="24" height="32" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3" transform="rotate(1.5 21 70)"/>
+  <rect x="37" y="55" width="24" height="32" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3" transform="rotate(-1.5 49 71)"/>
+</svg>`;
+
+export const TEMPLATES = [
+  { id: "cover", label: { en: "Cover", zh: "封面" }, mini: MINI_COVER, apply: tplCover },
+  { id: "timeline", label: { en: "Timeline", zh: "时光轴" }, mini: MINI_TIMELINE, apply: tplTimeline },
+  { id: "collage", label: { en: "Collage", zh: "拼贴" }, mini: MINI_COLLAGE, apply: tplCollage },
+  { id: "polaroid", label: { en: "Polaroids", zh: "拍立得" }, mini: MINI_POLAROID, apply: tplPolaroid },
+  { id: "journal", label: { en: "Journal", zh: "日记页" }, mini: MINI_JOURNAL, apply: tplJournal },
+  { id: "grid", label: { en: "Grid 2×2", zh: "四宫格" }, mini: MINI_GRID, apply: tplGrid },
+];
+
+export async function applyTemplate(canvas, tplId, bgDataUrl) {
+  canvas.clear();
+  canvas.backgroundImage = undefined;
+  if (bgDataUrl) {
+    const bg = await fabric.FabricImage.fromURL(bgDataUrl);
+    bg.set({ left: 0, top: 0, selectable: false, evented: false });
+    canvas.backgroundImage = bg;
+  }
+  const tpl = TEMPLATES.find((t) => t.id === tplId) ?? TEMPLATES[0];
+  await tpl.apply(canvas);
+  canvas.discardActiveObject();
+  canvas.requestRenderAll();
+}
+
+// ── 照片入槽（cover-crop + 轻微倾斜） ─────────────────────
+
+export function nextEmptySlotIndex(canvas) {
+  const slots = canvas
+    .getObjects()
+    .filter((o) => o.kind === "slot")
+    .sort((a, b) => a.slotIndex - b.slotIndex);
+  const used = new Set(
+    canvas.getObjects().filter((o) => o.kind === "photo").map((o) => o.slotIndex)
+  );
+  return slots.find((s) => !used.has(s.slotIndex)) ?? null;
+}
+
+export async function addPhotoObject(canvas, src, photoId, slotOverride = null) {
+  const img = await fabric.FabricImage.fromURL(src);
+  const slot = slotOverride ?? nextEmptySlotIndex(canvas);
+
+  if (slot) {
+    // cover-crop 填槽
+    const w = slot.width ?? slot.getScaledWidth();
+    const h = slot.height ?? slot.getScaledHeight();
+    const s = Math.max(w / img.width, h / img.height) * 1.02;
+    img.set({
+      left: slot.left, top: slot.top,
+      angle: slot.angle || 0,
+      scaleX: s, scaleY: s,
+      cropX: Math.max(0, (img.width - w / s) / 2),
+      cropY: Math.max(0, (img.height - h / s) / 2),
+      originX: "left", originY: "top",
+      shadow: new fabric.Shadow({ color: "rgba(0,0,0,0.18)", blur: 8, offsetX: 2, offsetY: 4 }),
+    });
+    // 移除该槽的占位和提示
+    const trash = canvas
+      .getObjects()
+      .filter((o) => (o.kind === "slot" || o.kind === "slot-hint") && o.slotIndex === slot.slotIndex);
+    canvas.add(img);
+    canvas.remove(...trash);
+    img.set({ kind: "photo", photoId, slotIndex: slot.slotIndex });
+  } else {
+    // 无空槽：拍立得式散放，网格候选点避让已有照片/槽位
+    const s = Math.min(420 / img.width, 420 / img.height);
+    const w = img.width * s;
+    const h = img.height * s;
+    const spots = [
+      [0.62, 0.3], [0.3, 0.62], [0.72, 0.62], [0.25, 0.28], [0.55, 0.85],
+    ];
+    const rects = canvas
+      .getObjects()
+      .filter((o) => o.kind === "photo" || o.kind === "slot")
+      .map((o) => {
+        const ow = (o.width ?? 0) * (o.scaleX ?? 1);
+        const oh = (o.height ?? 0) * (o.scaleY ?? 1);
+        const oc = o.originX === "center";
+        return {
+          cx: oc ? o.left : o.left + ow / 2,
+          cy: (o.originY === "center" ? o.top : o.top + oh / 2),
+          w: ow, h: oh,
+        };
+      });
+    let px = PAGE_W / 2;
+    let py = PAGE_H / 2;
+    let found = false;
+    for (const [fx, fy] of spots) {
+      const cx = PAGE_W * fx;
+      const cy = PAGE_H * fy;
+      const clash = rects.some(
+        (r) =>
+          Math.abs(cx - r.cx) < (w + r.w) / 2 + 36 &&
+          Math.abs(cy - r.cy) < (h + r.h) / 2 + 36
+      );
+      if (!clash) { px = cx; py = cy; found = true; break; }
+    }
+    if (!found && rects.length) {
+      // 全部撞车：贴着最后一张照片右下角外 18%，拍立得叠放
+      const r = rects[rects.length - 1];
+      px = Math.min(PAGE_W - w / 2 - 20, r.cx + r.w / 2 + w * 0.18);
+      py = Math.min(PAGE_H - h / 2 - 20, r.cy + r.h / 2 + h * 0.18);
+    }
+    img.set({
+      left: px, top: py,
+      angle: (Math.random() - 0.5) * 8,
+      scaleX: s, scaleY: s,
+      originX: "center", originY: "center",
+      shadow: new fabric.Shadow({ color: "rgba(0,0,0,0.2)", blur: 10, offsetX: 3, offsetY: 5 }),
+    });
+    img.set({ kind: "photo", photoId, slotIndex: -1 });
+    canvas.add(img);
+  }
+  // coords 就绪后再激活：否则后续 getBoundingRect/中心点计算会拿到 NaN
+  img.setCoords();
+  canvas.setActiveObject(img);
+  canvas.requestRenderAll();
+  return img;
+}

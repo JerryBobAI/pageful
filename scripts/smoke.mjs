@@ -1,0 +1,386 @@
+// headless 冒烟：加载 → 模板渲染断言 → 上传照片入槽 → 换页 → 导出下载
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const { chromium } = require("/Users/baoxiehao/Workspace/Creation/cat-chores/node_modules/playwright");
+
+const BASE = "http://localhost:4176";
+const OUT = "/tmp/shibook-smoke";
+import { mkdirSync } from "node:fs";
+mkdirSync(OUT, { recursive: true });
+
+const errors = [];
+const results = [];
+function check(name, ok, detail = "") {
+  results.push({ name, ok, detail });
+}
+
+const browser = await chromium.launch({ headless: true });
+const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+page.on("console", (m) => {
+  if (m.type() === "error") errors.push(`console: ${m.text()}`);
+});
+
+// 1. 加载 + 模板渲染
+await page.goto(BASE, { waitUntil: "networkidle" });
+await page.waitForFunction(
+  () => window.__shibook && window.__shibook.canvas.getObjects().length >= 7,
+  null, { timeout: 15000, polling: 250 }
+);
+check("cover template rendered (>=7 objects)", true,
+  `${await page.evaluate(() => window.__shibook.canvas.getObjects().length)} objects`);
+
+await page.screenshot({ path: `${OUT}/01-cover.png`, fullPage: false });
+
+// 2. 上传照片 → 只进照片库（不自动上页）；点缩略图才添加到当前页
+await page.setInputFiles("#file-input", [
+  "/tmp/shibook-test-imgs/photo-a.jpg",
+  "/tmp/shibook-test-imgs/photo-b.jpg",
+]);
+await page.waitForFunction(
+  () => JSON.parse(localStorage.getItem("shibook:library") ?? "[]").length >= 2,
+  null, { timeout: 20000, polling: 250 }
+);
+const libCount = await page.evaluate(() =>
+  window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length
+);
+check("upload goes to library only (no auto-add)", libCount === 0, `${libCount} photo objects on canvas`);
+
+// 点两张缩略图 → 入槽（缩略图外层有 .photo-item 包裹删除角标）
+await page.click("#photo-lib .photo-item:nth-child(1) img");
+await page.click("#photo-lib .photo-item:nth-child(2) img");
+await page.waitForFunction(
+  () => window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length >= 2,
+  null, { timeout: 20000, polling: 250 }
+);
+const photos = await page.evaluate(() =>
+  window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length
+);
+check("click thumbnail adds photos to slots", photos >= 2, `${photos} photo objects`);
+
+await page.screenshot({ path: `${OUT}/02-photos-filled.png` });
+
+// 3. 贴纸添加
+await page.click("#sticker-grid button:nth-child(1)");
+await page.waitForFunction(() => {
+  const c = window.__shibook.canvas;
+  return c.getObjects().some((o) => o.kind !== "photo" && o.kind !== "slot" && o.kind !== "slot-hint" && o.type === "image");
+}, null, { timeout: 8000, polling: 250 });
+check("sticker added", true);
+
+// 4. 换页 → timeline 模板
+await page.click("#tabs button:nth-child(2)");
+await page.waitForFunction(
+  () => window.__shibook.currentRef() === 1 &&
+    window.__shibook.canvas.getObjects().filter((o) => o.kind === "slot").length === 3,
+  null, { timeout: 10000, polling: 250 }
+);
+check("page 2 timeline slots (3)", true);
+await page.screenshot({ path: `${OUT}/03-page2-timeline.png` });
+
+// 4.5 点击空槽 → 弹文件选择 → 照片填入该槽
+const canvasBox = await page.locator(".canvas-container").boundingBox();
+const toScreen = ({ x, y }) => ({
+  x: canvasBox.x + (x / 874) * canvasBox.width,
+  y: canvasBox.y + (y / 1240) * canvasBox.height,
+});
+const slot0Click = toScreen({ x: 405, y: 310 }); // timeline slot 0 (190,170,430×280) 中心
+const [chooser] = await Promise.all([
+  page.waitForEvent("filechooser", { timeout: 8000 }),
+  page.mouse.click(slot0Click.x, slot0Click.y),
+]);
+await chooser.setFiles("/tmp/shibook-test-imgs/photo-a.jpg");
+await page.waitForFunction(
+  () => window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length >= 1,
+  null, { timeout: 20000, polling: 250 }
+);
+const clickFilled = await page.evaluate(() => {
+  const p = window.__shibook.canvas.getObjects().find((o) => o.kind === "photo");
+  return !!p && Math.abs(p.left - 190) < 30 && Math.abs(p.top - 170) < 30;
+});
+check("click empty slot opens picker + fills that slot", clickFilled);
+
+// 4.6 拖拽图片文件落到第二个槽 → 落点入槽
+const slot1Drop = toScreen({ x: 405, y: 650 }); // timeline slot 1 (190,510,430×280) 中心
+await page.evaluate(async ({ cx, cy }) => {
+  const cv = document.createElement("canvas");
+  cv.width = 800; cv.height = 600;
+  const g = cv.getContext("2d");
+  g.fillStyle = "#3a7"; g.fillRect(0, 0, 800, 600);
+  const blob = await new Promise((r) => cv.toBlob(r, "image/jpeg"));
+  const dt = new DataTransfer();
+  dt.items.add(new File([blob], "drop.jpg", { type: "image/jpeg" }));
+  const ev = new DragEvent("drop", { bubbles: true, cancelable: true, clientX: cx, clientY: cy });
+  Object.defineProperty(ev, "dataTransfer", { value: dt });
+  window.dispatchEvent(ev);
+}, { cx: slot1Drop.x, cy: slot1Drop.y });
+await page.waitForFunction(
+  () => window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length >= 2,
+  null, { timeout: 20000, polling: 250 }
+);
+const dropFilled = await page.evaluate(() => {
+  const ps = window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo");
+  const p = ps[ps.length - 1];
+  return !!p && Math.abs(p.left - 190) < 30 && Math.abs(p.top - 510) < 30;
+});
+check("drop image file onto slot fills that slot", dropFilled);
+await page.screenshot({ path: `${OUT}/04-page2-dragdrop.png` });
+
+// 4.7 有内容时换模板弹确认；取消则不动
+await page.click("#tpl-grid button:nth-child(1)"); // Cover 模板
+await page.waitForFunction(
+  () => document.getElementById("modal-confirm").classList.contains("show"),
+  null, { timeout: 5000, polling: 250 }
+);
+await page.click("#btn-cf-no");
+const kept = await page.evaluate(() =>
+  window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length
+);
+check("template switch asks confirm, cancel keeps page", kept === 2, `${kept} photos kept`);
+
+// 4.8 确认换模板 → 本页重做但照片复用（2 张：1 张填 cover 的槽，1 张散放）
+await page.click("#tpl-grid button:nth-child(1)");
+await page.waitForFunction(
+  () => document.getElementById("modal-confirm").classList.contains("show"),
+  null, { timeout: 5000, polling: 250 }
+);
+await page.click("#btn-cf-yes");
+await page.waitForFunction(
+  (n) => window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length === n,
+  2, { timeout: 8000, polling: 250 }
+);
+const reused = await page.evaluate(() =>
+  window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").every((o) => Number.isFinite(o.left))
+);
+check("confirm redo re-fills photos into new template", reused, "2 photos kept on cover");
+
+// 4.9 撤销/重做：加贴纸 → ⌘Z 移除 → ⌘⇧Z 恢复
+await page.click("#sticker-grid button:nth-child(1)");
+await page.waitForFunction(
+  () => window.__shibook.canvas.getObjects().some((o) => o.kind === "sticker"),
+  null, { timeout: 8000, polling: 250 }
+);
+const afterAdd = await page.evaluate(() => window.__shibook.canvas.getObjects().length);
+await page.keyboard.press("Meta+z");
+await page.waitForFunction(
+  (n) => window.__shibook.canvas.getObjects().length < n,
+  afterAdd, { timeout: 8000, polling: 250 }
+);
+check("cmd+z undoes sticker add", true);
+await page.keyboard.press("Meta+Shift+z");
+await page.waitForFunction(
+  (n) => window.__shibook.canvas.getObjects().length >= n,
+  afterAdd, { timeout: 8000, polling: 250 }
+);
+check("cmd+shift+z redoes", true);
+
+// 5. 回页 1 → 持久化恢复
+await page.click("#tabs button:nth-child(1)");
+await page.waitForFunction(
+  () => window.__shibook.currentRef() === 0 &&
+    window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length >= 2,
+  null, { timeout: 10000, polling: 250 }
+);
+check("page 1 restored from localStorage (photos persist)", true);
+
+// 5.5 设置弹层开关（语言/AI/版本/购买状态；无成本，不调真 API）
+await page.click("#btn-settings");
+await page.waitForFunction(
+  () => document.getElementById("modal-settings").classList.contains("show"),
+  null, { timeout: 5000, polling: 250 }
+);
+await page.click("#btn-settings-close");
+check("settings modal opens/closes", true);
+
+// 5.51 顶栏单一导出入口 + 文字深浅按钮 + 字体 swatch + 贴纸 36
+const exportBtnText = await page.evaluate(() => document.getElementById("btn-export").textContent);
+const hasPaidBtn = await page.evaluate(() => !!document.getElementById("btn-paid"));
+check("single Export button (paid entry moved to settings)", exportBtnText === "Export" && !hasPaidBtn, exportBtnText);
+const inkDisabled = await page.evaluate(() => document.getElementById("btn-ink").disabled);
+check("ink toggle present, disabled without text selection", inkDisabled === true);
+const enSwatches = await page.evaluate(() => document.querySelectorAll("#font-row-en .font-sw").length);
+const zhSwatches = await page.evaluate(() => document.querySelectorAll("#font-row-zh .font-sw").length);
+check("handwriting font swatches (EN 3 + ZH 4)", enSwatches === 3 && zhSwatches === 4, `en:${enSwatches} zh:${zhSwatches}`);
+const stickerCount = await page.evaluate(() => document.querySelectorAll("#sticker-grid button").length);
+check("stickers expanded to 36", stickerCount === 36, `${stickerCount}`);
+
+// 5.52 库照片删除：hover ✕ 角标 → 库减一，页面上已放置副本保留
+const libBefore = await page.evaluate(() => JSON.parse(localStorage.getItem("shibook:library") ?? "[]").length);
+await page.evaluate(() => document.querySelector("#photo-lib .photo-del").click());
+await page.waitForFunction(
+  (n) => JSON.parse(localStorage.getItem("shibook:library") ?? "[]").length === n - 1,
+  libBefore, { timeout: 8000, polling: 250 }
+);
+const photosOnCanvas = await page.evaluate(() =>
+  window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length
+);
+check("library photo delete keeps placed copies", photosOnCanvas >= 2, `${photosOnCanvas} photos still on page`);
+
+// 5.53 新建页 = 空白模板页；页签 hover ✕ + 确认删除
+await page.click(".tab-add");
+await page.waitForFunction(
+  () => document.querySelectorAll("#tabs .tab:not(.tab-add)").length === 5,
+  null, { timeout: 5000, polling: 250 }
+);
+const fresh = await page.evaluate(() => ({
+  photos: window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length,
+  slots: window.__shibook.canvas.getObjects().filter((o) => o.kind === "slot").length,
+}));
+check("new page is blank template", fresh.photos === 0 && fresh.slots === 3, JSON.stringify(fresh));
+await page.evaluate(() => document.querySelectorAll("#tabs .tab:not(.tab-add)")[4].querySelector(".tab-del").click());
+await page.waitForFunction(
+  () => document.getElementById("modal-confirm").classList.contains("show"),
+  null, { timeout: 5000, polling: 250 }
+);
+// 先取消一次：弹层文案是删除文案，且页面数不变
+const delH = await page.evaluate(() => document.getElementById("cf-h").textContent);
+await page.click("#btn-cf-no");
+await page.waitForFunction(
+  () => !document.getElementById("modal-confirm").classList.contains("show"),
+  null, { timeout: 5000, polling: 250 }
+);
+const tabsAfterCancel = await page.evaluate(() =>
+  document.querySelectorAll("#tabs .tab:not(.tab-add)").length
+);
+check("tab ✕ cancel keeps page + shows delete copy", delH.includes("Remove this page") && tabsAfterCancel === 5, delH);
+// 再确认删除
+await page.evaluate(() => document.querySelectorAll("#tabs .tab:not(.tab-add)")[4].querySelector(".tab-del").click());
+await page.waitForFunction(
+  () => document.getElementById("modal-confirm").classList.contains("show"),
+  null, { timeout: 5000, polling: 250 }
+);
+await page.click("#btn-cf-yes");
+await page.waitForFunction(
+  () => document.querySelectorAll("#tabs .tab:not(.tab-add)").length === 4 &&
+    window.__shibook.currentRef() === 3,
+  null, { timeout: 8000, polling: 250 }
+);
+check("tab ✕ removes page after confirm, archive keys shift", true);
+
+// 5.54 共用确认弹层无文案残留 + 换模板照片复用：删页弹过之后再换模板
+await page.click("#tabs button:nth-child(1)");
+await page.waitForFunction(
+  () => window.__shibook.currentRef() === 0,
+  null, { timeout: 8000, polling: 250 }
+);
+await page.click("#tpl-grid button:nth-child(2)");
+await page.waitForFunction(
+  () => document.getElementById("modal-confirm").classList.contains("show"),
+  null, { timeout: 5000, polling: 250 }
+);
+const tplH = await page.evaluate(() => document.getElementById("cf-h").textContent);
+const tplYes = await page.evaluate(() => document.getElementById("btn-cf-yes").textContent);
+check("shared confirm modal shows template copy (no leftover)", tplH.includes("template") && tplYes.includes("Redo"), `${tplH} / ${tplYes}`);
+await page.click("#btn-cf-yes");
+// 页 0 原有 2 张照片，但 5.52 删过库中 photo-a 的 IndexedDB 记录（页面副本仍在）：
+// 复用时它被优雅跳过，photo-b 入槽并占掉 1 个槽对象 → 1 photo + 2 槽
+await page.waitForFunction(
+  () => window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length === 1 &&
+    window.__shibook.canvas.getObjects().filter((o) => o.kind === "slot").length === 2,
+  null, { timeout: 10000, polling: 250 }
+);
+check("template switch re-fills photos (deleted-library photo skipped)", true);
+
+// 5.6 自动排布：再传 2 张凑 4 张 → 一键铺满整本（规则式，无 AI KEY）
+await page.setInputFiles("#file-input", [
+  "/tmp/shibook-test-imgs/photo-a.jpg",
+  "/tmp/shibook-test-imgs/photo-b.jpg",
+]);
+await page.waitForFunction(
+  () => JSON.parse(localStorage.getItem("shibook:library") ?? "[]").length >= 4,
+  null, { timeout: 20000, polling: 250 }
+);
+await page.click("#btn-auto");
+await page.waitForFunction(
+  () => document.getElementById("modal-confirm").classList.contains("show"),
+  null, { timeout: 5000, polling: 250 }
+);
+await page.click("#btn-cf-yes");
+await page.waitForFunction(
+  () => document.getElementById("toast").classList.contains("show") &&
+    document.getElementById("toast").textContent.includes("laid out"),
+  null, { timeout: 60000, polling: 250 }
+);
+const autoState = await page.evaluate(() => {
+  const objs = (k) => JSON.parse(localStorage.getItem(k) ?? "{}").objects ?? [];
+  const photos = (k) => objs(k).filter((o) => o.kind === "photo").length;
+  const text = (k) => objs(k).filter((o) => o.kind === "text").length;
+  const sticker = (k) => objs(k).filter((o) => o.kind === "sticker").length;
+  // 4 张照片循环复用铺满 4 页：p0=1, p1=3, p2=3, p3=4
+  const notes = objs("shibook:page:1").filter((o) => o.kind === "slot-note");
+  return {
+    p0: photos("shibook:page:0"),
+    p1: photos("shibook:page:1"),
+    p2: photos("shibook:page:2"),
+    p3: photos("shibook:page:3"),
+    captions: text("shibook:page:0") + text("shibook:page:1"),
+    stickers: sticker("shibook:page:0") + sticker("shibook:page:1"),
+    notesFilled: notes.length > 0 && notes.every((o) => !String(o.text ?? "").includes("say something")),
+    hasDecor: objs("shibook:page:1").every((o) => typeof o.left === "number" && Number.isFinite(o.left)),
+  };
+});
+check(
+  "auto layout fills all 4 pages + captions + slot notes + decor",
+  autoState.p0 >= 1 && autoState.p1 >= 3 && autoState.p2 >= 1 && autoState.p3 >= 1 &&
+    autoState.captions >= 2 && autoState.stickers >= 1 && autoState.notesFilled && autoState.hasDecor,
+  JSON.stringify(autoState)
+);
+// auto 结束回到 page0 且恢复含 photo+caption+sticker（NaN 存档修复的回归验证）
+const afterAuto = await page.evaluate(() => {
+  const objs = window.__shibook.canvas.getObjects();
+  return {
+    total: objs.length,
+    photo: objs.some((o) => o.kind === "photo"),
+    caption: objs.some((o) => o.kind === "text"),
+    sticker: objs.some((o) => o.kind === "sticker"),
+    allFinite: objs.every((o) => typeof o.left === "number" && Number.isFinite(o.left)),
+  };
+});
+check(
+  "page 0 re-restores with photo+caption+sticker after auto",
+  afterAuto.photo && afterAuto.caption && afterAuto.sticker && afterAuto.allFinite,
+  JSON.stringify(afterAuto)
+);
+
+// 6. 整本导出 PDF：弹页面选择 → 默认勾选有内容页 → 生成
+await page.click("#btn-export");
+await page.waitForFunction(
+  () => document.getElementById("modal-export").classList.contains("show"),
+  null, { timeout: 5000, polling: 250 }
+);
+const checkedPages = await page.evaluate(() =>
+  [...document.querySelectorAll("#export-pages input:checked")].map((cb) => +cb.value)
+);
+check("export modal lists filled pages pre-checked", checkedPages.length >= 1, `pages: ${checkedPages.join(",")}`);
+const [download] = await Promise.all([
+  page.waitForEvent("download", { timeout: 120000 }),
+  page.click("#btn-export-go"),
+]);
+check("export book download", download.suggestedFilename().endsWith(".pdf"), download.suggestedFilename());
+await download.saveAs(`${OUT}/exported-book.pdf`);
+// 导出后画布应恢复回当前页（cover 模板对象在）
+const restored = await page.evaluate(() => window.__shibook.canvas.getObjects().length >= 5);
+check("canvas restored to current page after export", restored);
+
+// 7. 语言切换 ?lang=zh
+await page.goto(`${BASE}/?lang=zh`, { waitUntil: "networkidle" });
+await page.waitForFunction(
+  () => window.__shibook && window.__shibook.canvas.getObjects().length >= 7,
+  null, { timeout: 15000, polling: 250 }
+);
+const zhLogo = await page.evaluate(() => document.querySelector(".logo small").textContent);
+check("?lang=zh i18n", zhLogo.includes("手帐纪念册"), zhLogo);
+
+await browser.close();
+
+console.log("\n=== SMOKE RESULTS ===");
+for (const r of results) {
+  console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}${r.detail ? `  [${r.detail}]` : ""}`);
+}
+if (errors.length) {
+  console.log("\n=== BROWSER ERRORS ===");
+  errors.forEach((e) => console.log(e));
+}
+console.log(`\nscreenshots: ${OUT}/01-cover.png, 02-photos-filled.png, 03-page2-timeline.png`);
+console.log(errors.length === 0 && results.every((r) => r.ok) ? "SMOKE: ALL PASS" : "SMOKE: HAS FAILURES");
+process.exit(errors.length === 0 && results.every((r) => r.ok) ? 0 : 1);

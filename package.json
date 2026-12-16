@@ -1,0 +1,19 @@
+{
+  "name": "shibook",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "拾页 — 手帐风相册编辑器 MVP",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "fabric": "^6.7.1",
+    "jspdf": "^4.2.1"
+  },
+  "devDependencies": {
+    "vite": "^6.3.5"
+  }
+}

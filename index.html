@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pageful · Scrapbook Memory Book</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link
+  href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600;700&family=Gochi+Hand&family=Long+Cang&family=Ma+Shan+Zheng&family=Patrick+Hand&family=ZCOOL+KuaiLe&family=Zhi+Mang+Xing&display=swap"
+  rel="stylesheet"
+/>
+<style>
+  :root {
+    --bg: #f3efe7;
+    --panel: #fffdf8;
+    --ink: #4a4238;
+    --ink-soft: #8a7f6f;
+    --accent: #c25e5e;
+    --line: #e5ddcd;
+    --paper-shadow: 0 6px 28px rgba(74, 66, 56, 0.18);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    font-family: "LXGW WenKai", "Kaiti SC", "PingFang SC", serif;
+    background: var(--bg);
+    color: var(--ink);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* 顶栏 */
+  header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 10px 18px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    flex: 0 0 auto;
+  }
+  .logo {
+    font-size: 22px;
+    letter-spacing: 2px;
+    color: var(--ink);
+  }
+  .logo small { font-size: 12px; color: var(--ink-soft); letter-spacing: 1px; margin-left: 6px; }
+  .tabs { display: flex; gap: 6px; margin-left: 12px; }
+  .tab {
+    position: relative;
+    padding: 6px 14px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink-soft);
+    font-family: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .tab.active { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .tab-add { border-style: dashed; color: var(--ink-soft); padding: 6px 10px; }
+  .tab.drop-target { border-color: var(--accent); color: var(--accent); background: #fbf1ee; }
+  /* hover 页签浮出删除角标（浏览器标签页风格），至少保留 1 页 */
+  .tab-del {
+    position: absolute;
+    top: -7px;
+    right: -7px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: rgba(74, 66, 56, 0.6);
+    color: #fff;
+    font-size: 9px;
+    line-height: 16px;
+    text-align: center;
+    cursor: pointer;
+    display: none;
+  }
+  .tab:hover .tab-del { display: block; }
+  .tab-del:hover { background: var(--accent); }
+  .spacer { flex: 1; }
+  .btn {
+    padding: 8px 16px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .btn:hover { border-color: var(--ink-soft); }
+  .btn:active { transform: scale(0.97); }
+  .tab { transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { filter: brightness(1.06); }
+
+  /* 主体 */
+  main { flex: 1; display: flex; min-height: 0; }
+
+  /* 两侧面板：左=照片与操作，右=素材库 */
+  aside {
+    width: 232px;
+    flex: 0 0 auto;
+    background: var(--panel);
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .panel-left { border-right: 1px solid var(--line); }
+  .panel-right { border-left: 1px solid var(--line); }
+  aside h3 {
+    font-size: 13px;
+    color: var(--ink-soft);
+    font-weight: normal;
+    letter-spacing: 2px;
+    margin-bottom: 8px;
+    border-bottom: 1px dashed var(--line);
+    padding-bottom: 4px;
+  }
+  /* 模板区：标题下有小字说明，虚线移到小字下面 */
+  aside h3[data-i18n="hTemplates"] { border-bottom: none; padding-bottom: 0; margin-bottom: 2px; }
+  aside .hint-divider { border-bottom: 1px dashed var(--line); padding-bottom: 6px; margin-bottom: 8px; }
+  .photo-lib {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    /* 素材区上限：超出 4 行滚动，不让单个区块把整栏撑爆 */
+    max-height: 274px;
+    overflow-y: auto;
+  }
+  .photo-lib img {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: 4px;
+    cursor: pointer;
+    border: 1px solid var(--line);
+    display: block;
+  }
+  .photo-lib img:hover { border-color: var(--accent); }
+  /* 缩略图包一层便于放 hover 删除角标 */
+  .photo-item { position: relative; }
+  .photo-del {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 18px;
+    height: 18px;
+    border: none;
+    border-radius: 50%;
+    background: rgba(74, 66, 56, 0.75);
+    color: #fff;
+    font-size: 10px;
+    line-height: 1;
+    cursor: pointer;
+    display: none;
+    padding: 0;
+  }
+  .photo-item:hover .photo-del { display: block; }
+  .photo-del:hover { background: var(--accent); }
+  /* 照片库宫格末尾的上传入口（虚线 + 格，替代通栏按钮省空间） */
+  .photo-add {
+    aspect-ratio: 1;
+    border: 1.5px dashed var(--line);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ink-soft);
+    font-size: 20px;
+    cursor: pointer;
+  }
+  .photo-add:hover { border-color: var(--accent); color: var(--accent); }
+  .hint { font-size: 12px; color: var(--ink-soft); line-height: 1.6; }
+
+  .sticker-grid, .bg-grid, .tpl-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    /* 素材区上限：贴纸 4 行 / 纸纹 2 行，超出滚动 */
+    max-height: 232px;
+    overflow-y: auto;
+  }
+  .bg-grid { max-height: 112px; }
+  .tpl-grid { grid-template-columns: repeat(3, 1fr); }
+  .sticker-grid button, .bg-grid button, .tpl-grid button {
+    border: 1px solid var(--line);
+    background: #fff;
+    border-radius: 6px;
+    padding: 4px;
+    cursor: pointer;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .sticker-grid button:hover, .bg-grid button:hover, .tpl-grid button:hover { border-color: var(--accent); }
+  .sticker-grid img { max-width: 100%; max-height: 100%; }
+  .bg-grid .swatch, .tpl-grid .swatch { width: 100%; height: 100%; border-radius: 4px; }
+  .tpl-grid button {
+    position: relative;
+    height: auto;
+    flex-direction: column;
+    gap: 3px;
+    padding: 6px 4px 5px;
+  }
+  .tpl-grid svg.tpl-thumb { width: 100%; max-width: 54px; height: auto; display: block; }
+  .tpl-mini { font-size: 11px; color: var(--ink-soft); text-align: center; line-height: 1.3; }
+
+  .obj-actions { display: flex; gap: 6px; }
+  .obj-actions .btn { flex: 1; padding: 6px 4px; font-size: 13px; }
+
+  /* 文字样式按钮：左侧小示意图标（效果示意而非通用 icon），文案去「＋」 */
+  .txt-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    justify-content: flex-start;
+    padding-left: 13px;
+  }
+  .txt-btn svg { width: 15px; height: 15px; flex: 0 0 auto; color: var(--ink-soft); }
+  .txt-btn span { flex: 1; text-align: center; margin-right: 23px; }
+  /* 手写字体两行选择：EN 行（拉丁样例 Aa）+ 中文行（汉字样例），自由组合成字体栈 */
+  .font-line { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+  .font-tag { font-size: 10px; color: var(--ink-soft); width: 16px; flex: 0 0 auto; text-align: center; }
+  .font-row { display: flex; gap: 6px; flex: 1; }
+  .font-sw {
+    flex: 1;
+    height: 32px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--ink);
+    font-size: 15px;
+    cursor: pointer;
+    padding: 0;
+  }
+  .font-sw.active { border-color: var(--accent); color: var(--accent); background: #fbf1ee; }
+  .btn:disabled { opacity: 0.4; cursor: default; }
+  .btn:disabled:hover { border-color: var(--line); }
+
+  /* 画布区 */
+  .stage {
+    flex: 1;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 24px;
+    overflow: auto;
+  }
+  .paper-fit { /* 缩放尺寸补偿层：JS 设 width/height = 逻辑尺寸 × scale */ }
+  .paper-wrap {
+    box-shadow: var(--paper-shadow);
+    border-radius: 2px;
+    background: #fff;
+    transform-origin: top left;
+    transition: outline 0.15s ease;
+    outline: 3px dashed transparent;
+    outline-offset: -10px;
+  }
+  .paper-wrap canvas { border-radius: 2px; display: block; }
+  .stage.dragging .paper-wrap { outline-color: var(--accent, #c25e5e); }
+  /* fabric 编辑用隐藏 textarea 默认 absolute 挂 body，会撑出 html 滚动量（双击文字页面跳空）。
+     fixed 脱离文档流；它 opacity:0 只收键盘事件，光标画在 canvas 上，位置无关功能 */
+  textarea[data-fabric="textarea"] { position: fixed !important; }
+
+  /* 整本级操作遮罩（导出 / AI 排布） */
+  #export-overlay, #busy-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(74, 66, 56, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 90;
+  }
+  #export-overlay[hidden], #busy-overlay[hidden] { display: none; }
+  .exporting-card {
+    background: var(--panel);
+    border-radius: 10px;
+    padding: 18px 30px;
+    font-size: 14px;
+    color: var(--ink);
+    box-shadow: var(--paper-shadow);
+  }
+  .page-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); }
+  .page-row input { accent-color: var(--accent); }
+  .page-row .empty-tag { font-size: 11px; color: var(--ink-soft); }
+
+  /* 底部状态 */
+  footer {
+    flex: 0 0 auto;
+    padding: 6px 18px;
+    font-size: 12px;
+    color: var(--ink-soft);
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    display: flex;
+    justify-content: space-between;
+  }
+
+  /* 导出选项浮层 */
+  .modal-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(40, 34, 28, 0.45);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+  }
+  .modal-mask.show { display: flex; }
+  .modal {
+    background: var(--panel);
+    border-radius: 12px;
+    padding: 26px 30px;
+    width: 340px;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.25);
+  }
+  .modal h2 { font-size: 18px; margin-bottom: 6px; font-weight: normal; }
+  .modal h3 {
+    font-size: 13px;
+    color: var(--ink-soft);
+    font-weight: normal;
+    letter-spacing: 1px;
+    margin: 16px 0 6px;
+    border-bottom: 1px dashed var(--line);
+    padding-bottom: 4px;
+  }
+  .modal p { font-size: 13px; color: var(--ink-soft); margin-bottom: 16px; line-height: 1.7; }
+  .modal .set-line { font-size: 13px; color: var(--ink); margin-bottom: 8px; }
+  .lang-row { display: flex; gap: 6px; }
+  .lang-row .btn { flex: 1; }
+  .lang-row .btn.active { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .modal .btn { width: 100%; margin-top: 8px; }
+  .modal .note { font-size: 11px; color: var(--ink-soft); margin-top: 12px; text-align: center; }
+  .modal .txt {
+    width: 100%;
+    padding: 8px 10px;
+    margin-top: 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font-size: 13px;
+    background: #fff;
+    color: var(--ink);
+    box-sizing: border-box;
+  }
+
+  .toast {
+    position: fixed;
+    bottom: 46px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--ink);
+    color: var(--panel);
+    padding: 10px 22px;
+    border-radius: 8px;
+    font-size: 14px;
+    opacity: 0;
+    transition: opacity 0.3s;
+    pointer-events: none;
+    z-index: 60;
+  }
+  .toast.show { opacity: 0.95; }
+
+  /* API KEY 用圆点遮盖但不触发浏览器密码管理器（type=password 会弹保存提示） */
+  #ai-key { -webkit-text-security: disc; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">Pageful<small>photos to a keepsake book</small></div>
+  <div class="tabs" id="tabs"></div>
+  <div class="spacer"></div>
+  <button class="btn" id="btn-undo" title="⌘Z">↩ 撤销</button>
+  <button class="btn" id="btn-redo" title="⇧⌘Z">↪ 重做</button>
+  <button class="btn primary" id="btn-export">导出</button>
+  <button class="btn" id="btn-settings" title="Settings" style="padding:8px 12px; font-size:18px; line-height:1;">⚙</button>
+</header>
+
+<main>
+  <aside class="panel-left">
+    <div>
+      <h3 data-i18n="hPhotos">照片</h3>
+      <div class="photo-lib" id="photo-lib"></div>
+      <p class="hint" id="photo-hint" style="margin-top:8px;">上传后会自动填入页面上的虚线空位；也可以点缩略图手动添加。</p>
+      <button class="btn" id="btn-auto" style="width:100%; margin-top:10px;">✨ 自动排布</button>
+    </div>
+    <div>
+      <h3 data-i18n="hTemplates">页面模板</h3>
+      <p class="hint hint-divider" data-i18n="hTemplatesHint" style="margin:0 0 8px;">换模板会重做本页</p>
+      <div class="tpl-grid" id="tpl-grid"></div>
+    </div>
+    <div>
+      <h3 data-i18n="hPaper">纸张底纹</h3>
+      <div class="bg-grid" id="bg-grid"></div>
+    </div>
+  </aside>
+
+  <div class="stage">
+    <div class="paper-fit"><div class="paper-wrap"><canvas id="canvas"></canvas></div></div>
+  </div>
+
+  <aside class="panel-right">
+    <div>
+      <h3 data-i18n="hStickers">贴纸 · 胶带</h3>
+      <div class="sticker-grid" id="sticker-grid"></div>
+    </div>
+    <div>
+      <h3 data-i18n="hText">文字</h3>
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <button class="btn txt-btn" id="btn-title">
+          <svg viewBox="0 0 16 16" fill="none"><text x="8" y="13" text-anchor="middle" font-size="14" font-family="Georgia, serif" font-weight="bold" fill="currentColor">A</text></svg>
+          <span data-i18n="btnTitle">大标题</span>
+        </button>
+        <button class="btn txt-btn" id="btn-note">
+          <svg viewBox="0 0 16 16" fill="none"><path d="M10.5 2.5 l3 3 L6 13 l-4 1 1 -4 Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+          <span data-i18n="btnNote">手写批注</span>
+        </button>
+        <button class="btn txt-btn" id="btn-date">
+          <svg viewBox="0 0 16 16" fill="none"><rect x="2.5" y="4" width="11" height="9.5" rx="1.5" stroke="currentColor" stroke-width="1.5"/><line x1="2.5" y1="7.2" x2="13.5" y2="7.2" stroke="currentColor" stroke-width="1.5"/><line x1="5.5" y1="2.5" x2="5.5" y2="5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="10.5" y1="2.5" x2="10.5" y2="5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span data-i18n="btnDate">日期角标</span>
+        </button>
+        <button class="btn txt-btn" id="btn-quote">
+          <svg viewBox="0 0 16 16" fill="currentColor"><path d="M2.5 4.5 H6.5 V8 Q6.5 11 3.5 12 L2.8 10.6 Q4.5 9.8 4.5 8.5 H2.5 Z"/><path d="M9 4.5 H13 V8 Q13 11 10 12 L9.3 10.6 Q11 9.8 11 8.5 H9 Z"/></svg>
+          <span data-i18n="btnQuote">引用体</span>
+        </button>
+        <button class="btn txt-btn" id="btn-highlight">
+          <svg viewBox="0 0 16 16" fill="none"><line x1="2" y1="4.5" x2="14" y2="4.5" stroke="#c8b28a" stroke-width="1.6" stroke-linecap="round"/><rect x="1.5" y="6.8" width="13" height="3.6" rx="1" fill="#f2d478"/><line x1="2" y1="12.8" x2="10" y2="12.8" stroke="#c8b28a" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <span data-i18n="btnHighlight">荧光划重点</span>
+        </button>
+        <button class="btn txt-btn" id="btn-check">
+          <svg viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M4.5 7 L7 9.5 L13.5 3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span data-i18n="btnCheck">清单项</span>
+        </button>
+      </div>
+      <div class="font-line"><span class="font-tag">EN</span><div class="font-row" id="font-row-en"></div></div>
+      <div class="font-line"><span class="font-tag">中</span><div class="font-row" id="font-row-zh"></div></div>
+    </div>
+    <div>
+      <h3 data-i18n="hSelection">选中对象</h3>
+      <div class="obj-actions">
+        <button class="btn" id="btn-front">置顶</button>
+        <button class="btn" id="btn-back">置底</button>
+      </div>
+      <div class="obj-actions" style="margin-top:6px;">
+        <button class="btn" id="btn-up">上移</button>
+        <button class="btn" id="btn-down">下移</button>
+        <button class="btn" id="btn-del">删除</button>
+      </div>
+      <div style="margin-top:6px;">
+        <button class="btn" id="btn-ink" style="width:100%;">浅色文字</button>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<footer>
+  <span id="save-state">自动保存已开启</span>
+  <span>A5 · 300 DPI · 最多 8 页</span>
+</footer>
+
+<div class="modal-mask" id="modal-paid">
+  <div class="modal">
+    <h2>去水印高清导出</h2>
+    <p>去掉右下角水印，导出 300 DPI 印刷级 PNG，可直接送印 A5 硬壳纪念册（¥149，人工对接）。</p>
+    <button class="btn primary" id="btn-paid-go">¥19.9 解锁单册</button>
+    <button class="btn" id="btn-paid-close">先不用</button>
+    <p class="note">MVP 验证阶段：点击后会引导添加微信，人工发货。</p>
+  </div>
+</div>
+
+<div class="modal-mask" id="modal-export">
+  <div class="modal">
+    <h2 id="ex-h">导出整本 PDF</h2>
+    <p id="ex-p">选择要导出的页面（300 DPI 印刷级，免费版每页带试用水印）。</p>
+    <div id="export-pages" style="display:flex; flex-direction:column; gap:6px; margin-bottom:8px;"></div>
+    <button class="btn primary" id="btn-export-go">生成 PDF</button>
+    <button class="btn" id="btn-export-close">取消</button>
+  </div>
+</div>
+
+<div id="export-overlay" hidden>
+  <div class="exporting-card" id="export-progress">Exporting…</div>
+</div>
+
+<div id="busy-overlay" hidden>
+  <div class="exporting-card" id="busy-text">Working…</div>
+</div>
+
+<div class="modal-mask" id="modal-settings">
+  <div class="modal">
+    <h2 id="set-h">设置</h2>
+    <h3 id="set-lang-h">语言 · Language</h3>
+    <div class="lang-row">
+      <button class="btn" id="btn-lang-en">English</button>
+      <button class="btn" id="btn-lang-zh">中文</button>
+    </div>
+    <h3 id="set-ai-h">AI 自动标注</h3>
+    <p id="ai-p">填入 OpenAI 兼容的视觉模型 API KEY，自动排布时会识别照片内容、起册名、写手写批注、挑点缀贴纸。KEY 只保存在你的浏览器本地。</p>
+    <input class="txt" id="ai-base" placeholder="Base URL (default https://api.openai.com/v1)" />
+    <input class="txt" id="ai-model" placeholder="Model (default gpt-4o-mini)" />
+    <input class="txt" id="ai-key" type="text" autocomplete="off" placeholder="API KEY" />
+    <div class="lang-row" style="margin-top:8px;">
+      <button class="btn primary" id="btn-ai-save">保存</button>
+      <button class="btn" id="btn-ai-clear">清除 KEY</button>
+    </div>
+    <h3 id="set-ver-h">版本</h3>
+    <p class="set-line">Pageful v0.9.0 · trial build</p>
+    <h3 id="set-license-h">购买状态</h3>
+    <p class="set-line" id="license-state">试用版 — 导出带水印</p>
+    <button class="btn primary" id="btn-license-unlock" style="width:100%;">解锁去水印 — $9.9</button>
+    <button class="btn" id="btn-settings-close" style="width:100%; margin-top:6px;">关闭</button>
+  </div>
+</div>
+
+<div class="modal-mask" id="modal-confirm">
+  <div class="modal">
+    <h2 id="cf-h">换模板会清掉本页内容</h2>
+    <p id="cf-p">这页已有照片和排版，换模板会用新模板重做本页，现有内容无法找回。</p>
+    <button class="btn primary" id="btn-cf-yes">重做本页</button>
+    <button class="btn" id="btn-cf-no">保留现状</button>
+  </div>
+</div>
+
+<input type="file" id="file-input" accept="image/*" multiple hidden />
+<div class="toast" id="toast"></div>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
