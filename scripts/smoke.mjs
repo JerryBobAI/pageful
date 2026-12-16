@@ -32,6 +32,18 @@ check("cover template rendered (>=7 objects)", true,
 
 await page.screenshot({ path: `${OUT}/01-cover.png`, fullPage: false });
 
+// 1.5 库空时点空槽 → 直接弹文件选择（分流：库无可填的图）
+{
+  const cb = await page.locator(".canvas-container").boundingBox();
+  const pt = { x: cb.x + (437 / 874) * cb.width, y: cb.y + (660 / 1240) * cb.height }; // cover slot0 中心
+  const [chooser0] = await Promise.all([
+    page.waitForEvent("filechooser", { timeout: 5000 }),
+    page.mouse.click(pt.x, pt.y),
+  ]);
+  await chooser0.setFiles([]); // 取消，不选文件
+  check("click slot with empty library opens picker directly", true);
+}
+
 // 2. 上传照片 → 只进照片库（不自动上页）；点缩略图才添加到当前页
 await page.setInputFiles("#file-input", [
   "/tmp/shibook-test-imgs/photo-a.jpg",
@@ -78,18 +90,25 @@ await page.waitForFunction(
 check("page 2 timeline slots (3)", true);
 await page.screenshot({ path: `${OUT}/03-page2-timeline.png` });
 
-// 4.5 点击空槽 → 弹文件选择 → 照片填入该槽
+// 4.5 库有图时点空槽：不弹文件框 → 槽进待填高亮 → 点左侧库图填充（分流：库空才直接弹框，见 1.5）
 const canvasBox = await page.locator(".canvas-container").boundingBox();
 const toScreen = ({ x, y }) => ({
   x: canvasBox.x + (x / 874) * canvasBox.width,
   y: canvasBox.y + (y / 1240) * canvasBox.height,
 });
 const slot0Click = toScreen({ x: 405, y: 310 }); // timeline slot 0 (190,170,430×280) 中心
-const [chooser] = await Promise.all([
-  page.waitForEvent("filechooser", { timeout: 8000 }),
-  page.mouse.click(slot0Click.x, slot0Click.y),
-]);
-await chooser.setFiles("/tmp/shibook-test-imgs/photo-a.jpg");
+let pickerOpened = false;
+page.once("filechooser", () => { pickerOpened = true; });
+await page.mouse.click(slot0Click.x, slot0Click.y);
+await page.waitForTimeout(900); // 旧版此时文件框已弹；新行为不该弹
+const slotPulsed = await page.evaluate(() => {
+  const s = window.__shibook.canvas.getObjects().find((o) => o.kind === "slot" && o.slotIndex === 0);
+  return !!s && s.stroke === "#c25e5e" && s.strokeWidth === 4;
+});
+check("click slot with photos in library: no picker, slot pulses", !pickerOpened && slotPulsed,
+  `picker=${pickerOpened} pulsed=${slotPulsed}`);
+// 点库第一张缩略图 → 填进待填槽（而非落到画布中心）
+await page.click("#photo-lib .photo-item img");
 await page.waitForFunction(
   () => window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length >= 1,
   null, { timeout: 20000, polling: 250 }
@@ -98,7 +117,7 @@ const clickFilled = await page.evaluate(() => {
   const p = window.__shibook.canvas.getObjects().find((o) => o.kind === "photo");
   return !!p && Math.abs(p.left - 190) < 30 && Math.abs(p.top - 170) < 30;
 });
-check("click empty slot opens picker + fills that slot", clickFilled);
+check("library click fills the pulsing slot (not canvas center)", clickFilled);
 
 // 4.6 拖拽图片文件落到第二个槽 → 落点入槽
 const slot1Drop = toScreen({ x: 405, y: 650 }); // timeline slot 1 (190,510,430×280) 中心
@@ -263,6 +282,7 @@ await page.waitForFunction(
   () => window.__shibook.currentRef() === 0,
   null, { timeout: 8000, polling: 250 }
 );
+await page.waitForTimeout(400); // currentRef 同步先改，restoreState 异步恢复——等恢复完再换模板，扫描不撞恢复中
 await page.click("#tpl-grid button:nth-child(2)");
 await page.waitForFunction(
   () => document.getElementById("modal-confirm").classList.contains("show"),

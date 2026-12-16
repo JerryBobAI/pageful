@@ -7,9 +7,18 @@ export const BOOK_PLAN = [
   { tpl: "collage", slots: 4 },
 ];
 
-// 照片顺序填入各页空槽；不够时循环复用（自动排布定位是「给照片就能测整本」）
-export function planPages(ids, numPages = BOOK_PLAN.length) {
+// 照片顺序填入各页空槽；不够时循环复用（自动排布定位是「给照片就能测整本」）。
+// onlyPage：只排这一页（「只排当前页」）——照片从头取（调用方已按未用优先排好序），模板仍按 BOOK_PLAN 页号
+export function planPages(ids, numPages = BOOK_PLAN.length, onlyPage = null) {
   if (!ids.length) return [];
+  if (onlyPage !== null) {
+    const p = BOOK_PLAN[onlyPage % BOOK_PLAN.length];
+    return [{
+      page: onlyPage,
+      tpl: p.tpl,
+      photoIds: Array.from({ length: p.slots }, (_, i) => ids[i % ids.length]),
+    }];
+  }
   let k = 0;
   return Array.from({ length: numPages }, (_, page) => {
     const p = BOOK_PLAN[page % BOOK_PLAN.length];

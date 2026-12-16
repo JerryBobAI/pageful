@@ -16,6 +16,8 @@ import pageTurnUrl from "./assets/sfx/page-turn.mp3";
 import paperTearUrl from "./assets/sfx/paper-tear.mp3";
 import paperScribbleUrl from "./assets/sfx/paper-scribble.mp3";
 import paperClickUrl from "./assets/sfx/paper-click.mp3";
+import paperSlideUrl from "./assets/sfx/paper-slide.mp3";
+import paperPeelUrl from "./assets/sfx/paper-peel.mp3";
 
 // ── 纸质音效：WebAudio 惰性解码+缓存，首次手势内 resume，任何失败静默 ──
 
@@ -26,6 +28,8 @@ const SFX_SRC = {
   tear: paperTearUrl,
   scribble: paperScribbleUrl,
   click: paperClickUrl,
+  slide: paperSlideUrl,
+  peel: paperPeelUrl,
 };
 const sfxBuffers = new Map(); // key -> AudioBuffer
 const sfxPending = new Map(); // key -> Promise<AudioBuffer>（防重复 fetch）
@@ -45,7 +49,7 @@ function loadSfx(key) {
   return sfxPending.get(key);
 }
 
-function playSfx(key, { volume = 0.25, dedupe = true } = {}) {
+function playSfx(key, { volume = 0.25, dedupe = true, duration = null } = {}) {
   try {
     const now = performance.now();
     if (dedupe && now - (sfxLast.get(key) ?? 0) < 60) return;
@@ -59,14 +63,44 @@ function playSfx(key, { volume = 0.25, dedupe = true } = {}) {
       const g = audioCtx.createGain();
       g.gain.value = volume;
       src.connect(g).connect(audioCtx.destination);
-      src.start();
+      src.start(0, 0, duration ?? buf.duration); // duration：截播前段（打字 tick 复用长沙沙的起笔）
     } else {
       // 首次触发：先解码，完成即补播（dedupe:false——本地小文件解码常落在 60ms 去重窗内）
       loadSfx(key)
-        .then(() => { if (audioCtx.state === "running") playSfx(key, { volume, dedupe: false }); })
+        .then(() => { if (audioCtx.state === "running") playSfx(key, { volume, dedupe: false, duration }); })
         .catch(() => {});
     }
   } catch {}
+}
+
+// 循环音（拖动滑移摩擦声）：拖动开始起响、松手停。全局单例——鼠标同一时刻只拖一处
+let sfxLoopSrc = null;
+let dragSoundOn = false; // 拖动进行中标志：decode 补播只有此刻才该把 loop 拉起
+function startSfxLoop(key, { volume = 0.12 } = {}) {
+  try {
+    if (sfxLoopSrc) return;
+    audioCtx ??= new (window.AudioContext ?? window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    const buf = sfxBuffers.get(key);
+    if (!buf) {
+      loadSfx(key)
+        .then(() => { if (dragSoundOn && audioCtx.state === "running") startSfxLoop(key, { volume }); })
+        .catch(() => {});
+      return;
+    }
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const g = audioCtx.createGain();
+    g.gain.value = volume;
+    src.connect(g).connect(audioCtx.destination);
+    src.start();
+    sfxLoopSrc = src;
+  } catch {}
+}
+function stopSfxLoop() {
+  try { sfxLoopSrc?.stop(); } catch {}
+  sfxLoopSrc = null;
 }
 
 // ── i18n ──────────────────────────────────────────────────
@@ -83,6 +117,7 @@ const I18N = {
     photoDel: "Remove from library",
     photoDeleted: "Removed from library — photos already placed stay on your pages",
     photoHint: "Photos auto-fill the dashed slots. Click a thumbnail to add more.",
+    toastPickFromLib: "Slot waiting — click a photo in the library to fill it",
     btnTitle: "Big title", btnNote: "Hand note", btnDate: "Date badge",
     btnQuote: "Quote", btnHighlight: "Highlight", btnCheck: "Checklist",
     btnUp: "Up", btnDown: "Down", btnDel: "Delete", btnFront: "Front", btnBack: "Back",
@@ -106,9 +141,9 @@ const I18N = {
     cfH: "Apply template will redo this page",
     cfP: "Switching will redo this page with the new template: your photos are re-filled into the new slots automatically (extras get scattered), text and stickers are removed.",
     cfYes: "Redo this page", cfNo: "Keep current",
-    btnAuto: "✨ Auto layout", alAllH: "Auto layout will redo the whole book",
-    alAllP: "All pages will be re-laid out with the photos in your library. Current content on every page cannot be recovered.",
-    alAllYes: "Lay out my book", alNoPhotos: "Upload some photos first",
+    btnAuto: "✨ Auto layout", alRangeH: "Auto layout",
+    alRangeP: "Photos fill the slots automatically; existing content in the chosen range will be redone. Photos not yet used go first.",
+    alRangeAll: "Whole book", alRangePage: "This page only", alNoPhotos: "Upload some photos first",
     alDone: "Book laid out (basic)", alDoneAI: "Book laid out with AI captions",
     alAIFail: "AI failed — used basic layout instead",
     busyAI: "AI is looking at your photos…", busyLayout: "Laying out your book…",
@@ -133,6 +168,7 @@ const I18N = {
     photoAdd: "上传照片",
     photoDel: "从照片库移除",
     photoDeleted: "已从照片库移除 — 页面上已放置的照片不受影响",
+    toastPickFromLib: "槽位已选中 — 在左侧照片库点一张填入",
     photoHint: "照片会自动填入虚线空位；点缩略图可继续添加。",
     btnTitle: "大标题", btnNote: "手写批注", btnDate: "日期角标",
     btnQuote: "引用体", btnHighlight: "荧光划重点", btnCheck: "清单项",
@@ -157,9 +193,9 @@ const I18N = {
     cfH: "换模板会重做本页",
     cfP: "换模板会用新模板重做本页：已有照片会自动填入新模板的空位（放不下的会散放在页面上），文字和贴纸会清除。",
     cfYes: "重做本页", cfNo: "保留现状",
-    btnAuto: "✨ 自动排布", alAllH: "自动排布会重做整本",
-    alAllP: "将用照片库里的照片重新排布所有页面，各页现有内容无法找回。",
-    alAllYes: "开始排布", alNoPhotos: "先上传几张照片",
+    btnAuto: "✨ 自动排布", alRangeH: "自动排布",
+    alRangeP: "照片会自动铺进槽位，所选范围的现有内容会重做；没用过的照片优先。",
+    alRangeAll: "排布整本", alRangePage: "只排这一页", alNoPhotos: "先上传几张照片",
     alDone: "排布完成（基础模式）", alDoneAI: "排布完成（AI 批注）",
     alAIFail: "AI 失败 — 已用基础排布兜底",
     busyAI: "AI 正在识别照片内容…", busyLayout: "正在排布整本相册…",
@@ -457,6 +493,8 @@ canvas.on("object:removed", () => { pushHistory(); scheduleSave(); });
 
 async function switchPage(i, { force = false, save = true, silent = false } = {}) {
   if (i === current && !force) return;
+  pendingSlot = null; // 待填槽属于旧页（槽对象将随画布重建作废），残留会让库图点选填错页
+  clearSlotPulse();
   await settleAnims(); // 动画收尾的入栈/存档必须落在源页：current 还没改，先等它跑完
   // save:false：addPage/removePage 场景画布内容不属于目标页（新建=空白、删除=待删页），不能存进目标键
   if (save) saveCurrentPage();
@@ -493,6 +531,8 @@ function renderTabs() {
     b.draggable = true;
     b.ondragstart = (e) => {
       dragTab = i;
+      dragSoundOn = true;
+      startSfxLoop("slide", { volume: 0.1 }); // 页签拖动：同款滑移声，更轻
       e.dataTransfer.effectAllowed = "move";
       // 拖动预览快照会连右上角溢出的 ✕ 角标一起截进去，先藏掉再异步恢复
       const badge = b.querySelector(".tab-del");
@@ -515,6 +555,8 @@ function renderTabs() {
     };
     b.ondragend = () => {
       dragTab = null;
+      dragSoundOn = false;
+      stopSfxLoop();
       document.querySelectorAll("#tabs .drop-target").forEach((el) => el.classList.remove("drop-target"));
     };
     // hover 页签浮出 ✕（与照片库删除同一交互语言）；至少保留 1 页
@@ -534,7 +576,7 @@ function renderTabs() {
     add.className = "tab tab-add";
     add.textContent = "＋";
     add.title = t("addPage");
-    add.onclick = () => addPage();
+    add.onclick = () => addPage(); // 新建页的翻页声在 addPage→switchPage(save:false) 里播
     box.appendChild(add);
   }
 }
@@ -563,11 +605,12 @@ async function reorderPages(from, to) {
 
 async function addPage() {
   if (pages.length >= MAX_PAGES) return;
+  playSfx("turn"); // 点击瞬间响：switchPage 尾部播会落在 applyTemplate 铺模板之后，迟到
   saveCurrentPage();
   pages.push({ loaded: false, undo: [], redo: [] });
   savePageCount(); // 页签数持久化，刷新后恢复
   // current 交给 switchPage 改：先改会害 saveCurrentPage 把旧页内容写进新页键
-  await switchPage(pages.length - 1, { force: true, save: false });
+  await switchPage(pages.length - 1, { force: true, save: false, silent: true }); // 声已在此播，防双响
   renderTabs();
   toast(t("toastPageAdded"));
 }
@@ -588,7 +631,7 @@ function askConfirm(h, p, yes, no) {
     };
     document.getElementById("btn-cf-yes").onclick = () => done(true);
     document.getElementById("btn-cf-no").onclick = () => done(false);
-    m.onclick = (e) => { if (e.target === m) done(false); };
+    m.onclick = (e) => { if (e.target === m) done(null); }; // 遮罩=取消第三态：双按钮选择弹窗（如排布范围）里 no 也是有效选项，不能混
   });
 }
 
@@ -654,7 +697,15 @@ function renderLibrary() {
     img.title = "add to page";
     img.onclick = async () => {
       const [mid] = await getPhotoMids([item.id]);
-      if (mid) {
+      if (!mid) return;
+      // 有待填空槽（点了槽但库里已有照片的场景）：填进槽，而不是落到画布中心
+      if (pendingSlot) {
+        const slot = pendingSlot;
+        pendingSlot = null;
+        clearSlotPulse();
+        playSfx("drop"); // 照片落纸
+        animatePlace(await addPhotoObject(canvas, mid.mid, item.id, slot));
+      } else {
         playSfx("drop"); // 照片落纸
         animatePlace(await addPhotoObject(canvas, mid.mid, item.id), { scaleFrom: 0.7 });
       }
@@ -666,7 +717,7 @@ function renderLibrary() {
     del.title = t("photoDel");
     del.onclick = async (e) => {
       e.stopPropagation();
-      playSfx("tear"); // 撕纸：照片从库中撕掉
+      playSfx("peel"); // 轻剥离：从库里抽走（页面元素删除才是完整撕 tear）
       try { await deletePhoto(item.id); } catch { /* IndexedDB 失败也照常移出索引 */ }
       library = library.filter((l) => l.id !== item.id);
       saveLibrary(library);
@@ -696,16 +747,19 @@ async function handleFiles(files, { autoAdd = false } = {}) {
     try {
       const { id, thumb } = await addPhotoFile(f);
       library.push({ id, thumb });
-      if (autoAdd) {
+      // pendingSlot 逐张重读：多选上传只有第一张入槽，其余只进库（slot 被 第一张消费后不散放）
+      if (autoAdd && pendingSlot) {
+        const slot = pendingSlot;
         const [mid] = await getPhotoMids([id]);
         playSfx("drop"); // 照片落纸
-        animatePlace(await addPhotoObject(canvas, mid.mid, id, pendingSlot));
+        animatePlace(await addPhotoObject(canvas, mid.mid, id, slot));
         pendingSlot = null;
       }
     } catch (e) {
       console.error("photo failed", e);
     }
   }
+  pendingSlot = null; // 上传流程结束：无论选没选都清待填槽（cancel 不触发事件时的兜底）
   saveLibrary(library);
   renderLibrary();
 }
@@ -717,15 +771,53 @@ fileInput.onchange = async () => {
 };
 fileInput.addEventListener("cancel", () => { pendingSlot = null; });
 
-// 点击空槽（或其提示文字）→ 直接选照片填入该槽
+// 点击空槽（或其提示文字）：库空直接开文件选择；库有图则高亮待填态，左侧点图即填入
 canvas.on("mouse:down", (e) => {
   const o = e.target;
-  if (!o || (o.kind !== "slot" && o.kind !== "slot-hint")) return;
+  if (!o || (o.kind !== "slot" && o.kind !== "slot-hint")) {
+    clearSlotPulse(); // 点到别处：取消待填态
+    return;
+  }
   pendingSlot =
     canvas
       .getObjects()
       .find((s) => s.kind === "slot" && s.slotIndex === o.slotIndex) ?? null;
-  fileInput.click();
+  if (!pendingSlot) return;
+  if (library.length === 0) {
+    fileInput.click(); // 库空：没有可填的图，直接选文件
+  } else {
+    pulseSlot(pendingSlot);
+    toast(t("toastPickFromLib"));
+  }
+});
+
+// 待填槽脉动高亮：红棕加粗密集虚线，区别于默认的米棕虚线
+let pulsedSlot = null;
+function pulseSlot(slot) {
+  clearSlotPulse();
+  pulsedSlot = slot;
+  slot.set({ stroke: "#c25e5e", strokeWidth: 4, strokeDashArray: [8, 6] });
+  canvas.requestRenderAll();
+}
+function clearSlotPulse() {
+  if (!pulsedSlot) return;
+  pulsedSlot.set({ stroke: "#b5a488", strokeWidth: 2.5, strokeDashArray: [14, 10] });
+  pulsedSlot = null;
+  canvas.requestRenderAll();
+}
+
+// 拖动元素：照片在纸面上滑的摩擦声循环——真动起来才响（object:moving 只在移动中触发），松手停
+canvas.on("object:moving", () => {
+  if (!dragSoundOn) {
+    dragSoundOn = true;
+    startSfxLoop("slide");
+  }
+});
+canvas.on("mouse:up", () => {
+  if (dragSoundOn) {
+    dragSoundOn = false;
+    stopSfxLoop();
+  }
 });
 
 // 悬停空槽给手型光标提示可点
@@ -955,6 +1047,8 @@ canvas.on("selection:created", updateInkBtn);
 canvas.on("selection:updated", updateInkBtn);
 canvas.on("selection:cleared", updateInkBtn);
 canvas.on("text:editing:entered", () => playSfx("scribble")); // 提笔续写：双击文字进编辑态
+// 打字：内容每变化播一个短笔划（截沙沙前 250ms、音量压低；60ms 去重让连打带节奏不重叠成一团）
+canvas.on("text:changed", () => playSfx("scribble", { volume: 0.15, duration: 0.25 }));
 
 function renderPaperSwatches() {
   const grid = document.getElementById("bg-grid");
@@ -1154,15 +1248,6 @@ document.getElementById("btn-redo").onclick = () => redo();
 
 // ── 自动排布（规则式 / AI 增强）──────────────────────────
 
-function anyUserContentAnywhere() {
-  return pages.map((_, i) => localStorage.getItem(pageKey(i))).some(Boolean);
-}
-
-function confirmAutoLayout() {
-  if (!anyUserContentAnywhere()) return Promise.resolve(true);
-  return askConfirm(t("alAllH"), t("alAllP"), t("alAllYes"), t("cfNo"));
-}
-
 // 照片几何（不用 getBoundingRect：coords 未就绪时返回 NaN，存档变 null 再加载即崩）
 function photoBox(img) {
   const w = (img.width ?? 0) * (img.scaleX ?? 1);
@@ -1235,12 +1320,45 @@ function setTemplateHeading(title, subtitle) {
   }
 }
 
-async function runAutoLayout() {
+// 排布用照片序：没用过的在前（保持库序），用过的在后随机打乱——都用过了就换个随机次序换换花样
+function orderedPhotos() {
+  const used = usedPhotoIds();
+  const fresh = library.filter((l) => !used.has(l.id));
+  const seen = library.filter((l) => used.has(l.id));
+  for (let i = seen.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [seen[i], seen[j]] = [seen[j], seen[i]];
+  }
+  return [...fresh, ...seen];
+}
+
+// 已被用过的照片 id：扫各页存档 + 当前画布（存档是 debounce 落盘，画布上的可能还没写进去）
+function usedPhotoIds() {
+  const used = new Set();
+  for (let i = 0; i < pages.length; i++) {
+    try {
+      const st = JSON.parse(localStorage.getItem(pageKey(i)) ?? "null");
+      (st?.objects ?? []).forEach((o) => o.photoId && used.add(o.photoId));
+    } catch { /* 坏档忽略，按没用过算 */ }
+  }
+  canvas.getObjects().forEach((o) => o.photoId && used.add(o.photoId));
+  return used;
+}
+
+// 范围弹窗（"排布整本"=yes / "只排这一页"=no / 点遮罩取消）
+document.getElementById("btn-auto").onclick = async () => {
+  if (!library.length) return toast(t("alNoPhotos"));
+  const all = await askConfirm(t("alRangeH"), t("alRangeP"), t("alRangeAll"), t("alRangePage"));
+  if (all === null) return;
+  runAutoLayout(all ? "all" : "page");
+};
+
+async function runAutoLayout(range = "all") {
   if (!library.length) {
     toast(t("alNoPhotos"));
     return;
   }
-  if (!(await confirmAutoLayout())) return;
+  await settleAnims(); // 单页路径不走 switchPage（那里有 settleAnims），这里统一先等动画收尾
 
   showBusy(t("busyLayout"));
 
@@ -1251,7 +1369,7 @@ async function runAutoLayout() {
     showBusy(t("busyAI"));
     try {
       ai = await aiAnnotate(
-        library.map((l) => ({ id: l.id, thumb: l.thumb })),
+        orderedPhotos().map((l) => ({ id: l.id, thumb: l.thumb })),
         DECOR_IDS
       );
     } catch (e) {
@@ -1263,10 +1381,12 @@ async function runAutoLayout() {
     }
   }
 
-  const plan = planPages(library.map((l) => l.id), pages.length);
+  const plan = range === "page"
+    ? planPages(orderedPhotos().map((l) => l.id), pages.length, current)
+    : planPages(orderedPhotos().map((l) => l.id), pages.length);
   let captionSeq = 0;
   for (const { page, tpl, photoIds } of plan) {
-    await switchPage(page, { force: true });
+    if (range === "all") await switchPage(page, { force: true });
     suppressHistory = true;
     await applyTemplate(canvas, tpl, textures.cream);
     suppressHistory = false;
@@ -1297,13 +1417,11 @@ async function runAutoLayout() {
     pushHistoryNow();
     saveCurrentPage();
   }
-  await switchPage(0, { force: true, silent: true }); // init 加载不播翻页声
+  if (range === "all") await switchPage(0, { force: true, silent: true }); // 排完全本回封面；单页排布留在原地
   hideBusy();
   if (aiFail) toast(`${t("alAIFail")} (${aiFail})`, 12000); // 失败原因要留够时间看
   else toast(ai ? t("alDoneAI") : t("alDone"));
 }
-
-document.getElementById("btn-auto").onclick = () => runAutoLayout();
 
 // ── 设置弹层（语言 / AI / 版本 / 购买状态） ────────────────
 
