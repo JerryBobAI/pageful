@@ -34,5 +34,11 @@
 ### 素材美术方向
 国产复古文具风（牛皮纸、硫酸纸、老邮票、复古胶带）——竞品全是软萌贴纸风（念念/Zinnia planner 风）或杂志风（Artino/Flipin），无人做这个方向。AI 生成精致素材属付费 API，等用户确认再启动。
 
+### 部署位置：主站工具区路径 vs 产品子域（2026-12-16）
+- 备选：`pageful.onemac.fun` 独立子域（初版部署形态，未入档未问过用户）→ 主站工具区 `onemac.fun/tools/pageful/`
+- 选择：主域工具区路径。用户裁决**子域是 landing 专属**（reprompt/wonderpage/wordbeat 模式），工具归 one-mac `/tools/` 区（与 mrr-peek、will-ai-take-my-job 同区）
+- 为什么走独立 worker path route 而不是收进 one-mac 仓库 public/tools/：pageful 是独立仓库独立迭代（改一行就重发，无需动 onemac 生产 worker）；CF zones 里更具体的 pattern 接管，URL 语义与主站工具区完全一致
+- 配套：vite base+产物落 `dist/tools/pageful/`（ASSETS 键=请求路径；剥前缀方案会让资产全被 SPA fallback 吃掉）；旧子域 301 保链；本地预览弃 http.server 改 `wrangler dev`（无 rewrite 伺服不了子路径）
+
 ## 调研素材
 - 竞品截图对照表：`~/Workspace/Idea/shouzhang-competitor-pics/competitor-contact-sheet.jpg`
