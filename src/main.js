@@ -232,6 +232,7 @@ function applyI18n() {
 
 const MAX_PAGES = 8; // 页面可加至上限；A5 册子 8 页是当前档位
 const EXTRA_PROPS = ["kind", "slotIndex", "photoId"];
+const pageKey = (i) => `shibook:page:${i}`;
 const textures = makeTextures();
 
 const canvas = new fabric.Canvas("canvas", {
@@ -241,13 +242,31 @@ const canvas = new fabric.Canvas("canvas", {
   selection: true,
 });
 
-const pages = Array.from({ length: 4 }, () => ({ loaded: false, undo: [], redo: [] }));
+// 页签数持久化在 shibook:pages——页面存档键（shibook:page:i）只在使用过才有，
+// 「切到过但没编辑」的页没有键，稀疏键会让按连续键扫描漏页（曾致刷新后 Page 4 页签消失、
+// 点「＋」又把旧档当新页带出来）。无元数据的旧档按连续键扫描迁移，保底 4
+const PAGES_KEY = "shibook:pages";
+
+function loadPageCount() {
+  const n = parseInt(localStorage.getItem(PAGES_KEY) ?? "", 10);
+  if (Number.isFinite(n) && n >= 1 && n <= MAX_PAGES) return n;
+  // 旧档迁移：按「最高非空存档键」计数——「切到过但没编辑」的页没有键，稀疏时连续扫描会漏页
+  let c = 0;
+  for (let i = 0; i < MAX_PAGES; i++) {
+    if (localStorage.getItem(pageKey(i))) c = i + 1;
+  }
+  return Math.max(4, c);
+}
+
+function savePageCount() {
+  localStorage.setItem(PAGES_KEY, String(pages.length));
+}
+
+const pages = Array.from({ length: loadPageCount() }, () => ({ loaded: false, undo: [], redo: [] }));
 let current = 0;
 let suppressSave = false;
 let suppressHistory = false;
 const HISTORY_MAX = 40;
-
-const pageKey = (i) => `shibook:page:${i}`;
 
 let saveTimer = null;
 function scheduleSave() {
@@ -537,6 +556,7 @@ async function addPage() {
   if (pages.length >= MAX_PAGES) return;
   saveCurrentPage();
   pages.push({ loaded: false, undo: [], redo: [] });
+  savePageCount(); // 页签数持久化，刷新后恢复
   // current 交给 switchPage 改：先改会害 saveCurrentPage 把旧页内容写进新页键
   await switchPage(pages.length - 1, { force: true, save: false });
   renderTabs();
@@ -581,6 +601,7 @@ async function removePage(i) {
   }
   localStorage.removeItem(pageKey(n - 1));
   pages.splice(i, 1);
+  savePageCount(); // 页签数持久化，刷新后恢复
   // 删当前页 → 顺位页顶到同一序号；删前面的页 → 当前页号左移
   if (current > i) current--;
   if (current >= pages.length) current = pages.length - 1;
