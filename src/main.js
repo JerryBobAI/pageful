@@ -1768,7 +1768,15 @@ renderFontRows();
 fitZoom();
 
 async function init() {
-  await document.fonts.ready; // TEMP: 拨 1 提交后恢复竞速版
+  // 字体竞速：CDN 慢时不让白屏干等（实测 fonts.ready 可拖 7s+）——
+  // 超时就先初始化；字体真正就绪后（后台）强制文字重排宽度再补一次渲染
+  Promise.race([
+    document.fonts.ready,
+    new Promise((r) => setTimeout(r, 2500)),
+  ]).then(() => document.fonts.ready).then(() => {
+    canvas.getObjects().forEach((o) => o.isType?.("i-text") && o.initDimensions());
+    canvas.requestRenderAll();
+  });
   const raw0 = localStorage.getItem(pageKey(0));
   if (raw0) {
     // 上次会话的封面存档优先恢复，刷新不丢稿
