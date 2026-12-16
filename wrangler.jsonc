@@ -1,0 +1,13 @@
+{
+  // Pageful 独立 Worker（assets-only，无逻辑层）：与 onemac 主站完全解耦，
+  // 迭代只 deploy 本目录，不动 onemac 生产 worker。
+  "name": "pageful",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application" // SPA：任意路径刷新回 index.html
+  },
+  "routes": [
+    { "pattern": "pageful.onemac.fun", "custom_domain": true }
+  ]
+}

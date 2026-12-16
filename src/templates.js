@@ -293,7 +293,7 @@ export async function applyTemplate(canvas, tplId, bgDataUrl) {
   }
   const tpl = TEMPLATES.find((t) => t.id === tplId) ?? TEMPLATES[0];
   await tpl.apply(canvas);
-  canvas.discardActiveObject();
+  canvas.discardActiveObject?.(); // StaticCanvas（离屏快照）无此方法，可选调用
   canvas.requestRenderAll();
 }
 

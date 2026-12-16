@@ -138,6 +138,7 @@ const I18N = {
     toastNoSlots: "No empty slots — photo placed free-form",
     toastPaid: "MVP demo: this is where the Stripe link goes",
     btnUndo: "↩ Undo", btnRedo: "↪ Redo",
+    btnPreview: "📖 Preview", bookPreparing: "Preparing book preview…",
     cfH: "Apply template will redo this page",
     cfP: "Switching will redo this page with the new template: your photos are re-filled into the new slots automatically (extras get scattered), text and stickers are removed.",
     cfYes: "Redo this page", cfNo: "Keep current",
@@ -191,6 +192,7 @@ const I18N = {
     toastNoSlots: "没有空位了 — 照片已自由放置",
     toastPaid: "MVP 演示：这里将接入 Stripe 支付链接",
     btnUndo: "↩ 撤销", btnRedo: "↪ 重做",
+    btnPreview: "📖 预览", bookPreparing: "正在生成翻页预览…",
     cfH: "换模板会重做本页",
     cfP: "换模板会用新模板重做本页：已有照片会自动填入新模板的空位（放不下的会散放在页面上），文字和贴纸会清除。",
     cfYes: "重做本页", cfNo: "保留现状",
@@ -222,6 +224,7 @@ function applyI18n() {
   document.querySelector(".logo small").textContent = t("logoSub");
   const $ = (id) => document.getElementById(id);
   $("btn-export").textContent = t("btnExport");
+  $("btn-preview").textContent = t("btnPreview");
   $("btn-undo").textContent = t("btnUndo");
   $("btn-redo").textContent = t("btnRedo");
   $("cf-h").textContent = t("cfH");
@@ -318,7 +321,33 @@ const HISTORY_MAX = 40;
 let saveTimer = null;
 function scheduleSave() {
   clearTimeout(saveTimer);
+  pageShotCache.clear(); // 编辑即失效页快照缓存
   saveTimer = setTimeout(saveCurrentPage, 600);
+}
+
+// ── 页快照（页签 hover 预览 / 3D 翻页书同源）：存档回填后离屏 StaticCanvas 渲染 ──
+const pageShotCache = new Map(); // "i:mult" → jpeg dataURL
+async function renderPageShot(i, mult = 0.5) {
+  const key = `${i}:${mult}`;
+  if (pageShotCache.has(key)) return pageShotCache.get(key);
+  try {
+    const raw = localStorage.getItem(pageKey(i));
+    const off = new fabric.StaticCanvas(null, { width: PAGE_W, height: PAGE_H });
+    if (raw) {
+      await off.loadFromJSON(await hydratePageJSON(JSON.parse(raw)));
+      off.renderAll();
+    } else {
+      // 未存档页（新建未访问）渲染默认模板，别出白纸
+      await applyTemplate(off, i === 0 ? "cover" : "timeline", textures.cream);
+    }
+    const url = off.toDataURL({ format: "jpeg", quality: 0.8, multiplier: mult });
+    off.dispose();
+    pageShotCache.set(key, url);
+    return url;
+  } catch (e) {
+    console.warn("[pageshot]", i, e);
+    return null;
+  }
 }
 
 // ── 撤销/重做 ─────────────────────────────────────────────
@@ -521,7 +550,17 @@ async function switchPage(i, { force = false, save = true, silent = false } = {}
 
 let dragTab = null; // 正在拖动的页签下标
 
+// 页签 hover 页面预览气泡
+let peekTimer = null;
+function peekHide() {
+  clearTimeout(peekTimer);
+  const peek = document.getElementById("tab-peek");
+  peek.classList.remove("show");
+  peek.hidden = true;
+}
+
 function renderTabs() {
+  peekHide(); // 页签重建（切页/增删）时收掉悬浮预览
   const box = document.getElementById("tabs");
   box.innerHTML = "";
   pages.forEach((_, i) => {
@@ -529,6 +568,23 @@ function renderTabs() {
     b.className = "tab" + (i === current ? " active" : "");
     b.textContent = t("tabs")[i];
     b.onclick = () => switchPage(i);
+    // hover 400ms 浮出该页缩略图（离屏快照缓存，编辑失效）
+    b.addEventListener("mouseenter", () => {
+      clearTimeout(peekTimer);
+      peekTimer = setTimeout(async () => {
+        const url = await renderPageShot(i, 0.35);
+        if (!url) return;
+        const peek = document.getElementById("tab-peek");
+        peek.querySelector("img").src = url;
+        peek.hidden = false;
+        const r = b.getBoundingClientRect();
+        const pw = 190 + 12, left = Math.min(Math.max(8, r.left + r.width / 2 - pw / 2), window.innerWidth - pw - 8);
+        peek.style.left = `${left}px`;
+        peek.style.top = `${r.bottom + 8}px`;
+        requestAnimationFrame(() => peek.classList.add("show"));
+      }, 400);
+    });
+    b.addEventListener("mouseleave", () => peekHide());
     // 页签可拖动重排（HTML5 DnD），目标页签高亮指示落点
     b.draggable = true;
     b.ondragstart = (e) => {
@@ -1549,6 +1605,92 @@ document.getElementById("btn-export").onclick = () => {
 document.getElementById("btn-export-close").onclick = () => exportModal.classList.remove("show");
 exportModal.onclick = (e) => { if (e.target === exportModal) exportModal.classList.remove("show"); };
 
+// ── 3D 翻页书预览（CSS 3D + 页快照纹理）：封面单独右页，内页双页对开 ──
+// 页序映射（N 页，shots[0..N-1]）：cover 叶正面=shots[0] 背面=shots[1]；
+// leaf k≥1 正面=shots[2k] 背面=shots[2k+1]；缺页=空白纸。flipped=已翻叶数。
+let bookFlipped = 0;
+let bookLeaves = [];
+
+function buildBookLeaves(shots) {
+  const book = document.getElementById("book");
+  book.innerHTML = "";
+  bookLeaves = [];
+  const leaves = Math.ceil(shots.length / 2); // cover 叶 + 对开叶数
+  for (let k = 0; k < leaves; k++) {
+    const leaf = document.createElement("div");
+    leaf.className = "leaf";
+    const front = document.createElement("div");
+    front.className = "face front";
+    const back = document.createElement("div");
+    back.className = "face back";
+    const frontIdx = k === 0 ? 0 : 2 * k;
+    const backIdx = 2 * k + 1;
+    if (shots[frontIdx]) {
+      if (k === 0) front.classList.add("book-cover-face");
+      const im = new Image();
+      im.src = shots[frontIdx];
+      im.draggable = false;
+      front.appendChild(im);
+    }
+    if (shots[backIdx]) {
+      const im = new Image();
+      im.src = shots[backIdx];
+      im.draggable = false;
+      back.appendChild(im);
+    }
+    leaf.appendChild(front);
+    leaf.appendChild(back);
+    book.appendChild(leaf);
+    bookLeaves.push(leaf);
+  }
+}
+
+function updateBookState() {
+  bookLeaves.forEach((leaf, i) => {
+    leaf.classList.toggle("flipped", i < bookFlipped);
+    // 未翻叶从右往左压顶（cover 最上）；已翻叶按翻开顺序叠左侧
+    leaf.style.zIndex = String(i < bookFlipped ? i : bookLeaves.length - i);
+  });
+  const ind = document.getElementById("book-ind");
+  ind.textContent = bookFlipped === 0 ? "—" : `${Math.min(bookFlipped * 2, pages.length)}/${pages.length}`;
+  document.getElementById("book-prev").disabled = bookFlipped <= 0;
+  document.getElementById("book-next").disabled = bookFlipped >= bookLeaves.length;
+}
+
+function flipBook(dir) {
+  const next = bookFlipped + dir;
+  if (next < 0 || next > bookLeaves.length) return;
+  if (bookFlipped === next) return;
+  bookFlipped = next;
+  updateBookState();
+  playSfx("turn"); // 翻页纸声——与页签/加页同源
+}
+
+async function openBookPreview() {
+  const view = document.getElementById("book-view");
+  if (view.classList.contains("show")) return;
+  const overlay = document.getElementById("busy-overlay");
+  const busyText = document.getElementById("busy-text");
+  overlay.hidden = false;
+  busyText.textContent = t("bookPreparing");
+  try {
+    const shots = [];
+    for (let i = 0; i < pages.length; i++) {
+      shots.push((await renderPageShot(i, 0.7)) ?? null);
+    }
+    buildBookLeaves(shots);
+    bookFlipped = 0;
+    updateBookState();
+    view.classList.add("show");
+  } finally {
+    overlay.hidden = true;
+  }
+}
+
+document.getElementById("btn-preview").onclick = openBookPreview;
+document.getElementById("book-prev").onclick = () => flipBook(-1);
+document.getElementById("book-next").onclick = () => flipBook(1);
+
 document.getElementById("btn-export-go").onclick = async () => {
   const picked = [...exportModal.querySelectorAll("#export-pages input:checked")]
     .map((cb) => +cb.value);
@@ -1626,7 +1768,7 @@ renderFontRows();
 fitZoom();
 
 async function init() {
-  await document.fonts.ready;
+  await document.fonts.ready; // TEMP: 拨 1 提交后恢复竞速版
   const raw0 = localStorage.getItem(pageKey(0));
   if (raw0) {
     // 上次会话的封面存档优先恢复，刷新不丢稿
