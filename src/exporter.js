@@ -72,7 +72,7 @@ function applyWatermark(dataUrl, type = "png", quality) {
       ctx.font = `600 ${Math.round(bh * 0.5)}px Caveat, cursive`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText("shibook · trial version", x + bw / 2, y + bh / 2 + 1);
+      ctx.fillText("Pageful · trial version", x + bw / 2, y + bh / 2 + 1);
       ctx.restore();
 
       // fabric format 名（"png"/"jpeg"）→ canvas MIME

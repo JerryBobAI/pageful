@@ -137,12 +137,12 @@ const I18N = {
     toastRefilled: "Template applied — photos re-filled into new slots",
     toastNoSlots: "No empty slots — photo placed free-form",
     toastPaid: "MVP demo: this is where the Stripe link goes",
-    btnUndo: "↩ Undo", btnRedo: "↪ Redo",
-    btnPreview: "📖 Preview", bookPreparing: "Preparing book preview…",
+    btnUndo: "Undo", btnRedo: "Redo",
+    btnPreview: "Preview", bookPreparing: "Preparing book preview…",
     cfH: "Apply template will redo this page",
     cfP: "Switching will redo this page with the new template: your photos are re-filled into the new slots automatically (extras get scattered), text and stickers are removed.",
     cfYes: "Redo this page", cfNo: "Keep current",
-    btnAuto: "✨ Auto layout", alRangeH: "Auto layout",
+    btnAuto: "Auto layout", alRangeH: "Auto layout",
     alRangeP: "Photos fill the slots automatically; existing content in the chosen range will be redone. Photos not yet used go first.",
     alRangeAll: "Whole book", alRangePage: "This page only", alNoPhotos: "Upload some photos first",
     alAllConfirmH: "Lay out the whole book?", alAllConfirmP: "Every page will be redone with the plan — existing layouts cannot be recovered.", alAllConfirmYes: "Redo all pages",
@@ -191,12 +191,12 @@ const I18N = {
     toastRefilled: "模板已应用 — 照片已重新填入新模板",
     toastNoSlots: "没有空位了 — 照片已自由放置",
     toastPaid: "MVP 演示：这里将接入 Stripe 支付链接",
-    btnUndo: "↩ 撤销", btnRedo: "↪ 重做",
-    btnPreview: "📖 预览", bookPreparing: "正在生成翻页预览…",
+    btnUndo: "撤销", btnRedo: "重做",
+    btnPreview: "预览", bookPreparing: "正在生成翻页预览…",
     cfH: "换模板会重做本页",
     cfP: "换模板会用新模板重做本页：已有照片会自动填入新模板的空位（放不下的会散放在页面上），文字和贴纸会清除。",
     cfYes: "重做本页", cfNo: "保留现状",
-    btnAuto: "✨ 自动排布", alRangeH: "自动排布",
+    btnAuto: "自动排布", alRangeH: "自动排布",
     alRangeP: "照片会自动铺进槽位，所选范围的现有内容会重做；没用过的照片优先。",
     alRangeAll: "排布整本", alRangePage: "只排这一页", alNoPhotos: "先上传几张照片",
     alAllConfirmH: "排布整本？", alAllConfirmP: "所有页面会按计划重做，现有排版无法找回。", alAllConfirmYes: "重排所有页",
@@ -223,10 +223,11 @@ const t = (k) => I18N[lang][k] ?? I18N.en[k] ?? k;
 function applyI18n() {
   document.querySelector(".logo small").textContent = t("logoSub");
   const $ = (id) => document.getElementById(id);
-  $("btn-export").textContent = t("btnExport");
-  $("btn-preview").textContent = t("btnPreview");
-  $("btn-undo").textContent = t("btnUndo");
-  $("btn-redo").textContent = t("btnRedo");
+  // 带 icon 的按钮文案在 span 里（textContent 会连 SVG 一起清掉）
+  $("btn-export").querySelector("span").textContent = t("btnExport");
+  $("btn-preview").querySelector("span").textContent = t("btnPreview");
+  $("btn-undo").querySelector("span").textContent = t("btnUndo");
+  $("btn-redo").querySelector("span").textContent = t("btnRedo");
   $("cf-h").textContent = t("cfH");
   $("cf-p").textContent = t("cfP");
   $("btn-cf-yes").textContent = t("cfYes");
@@ -235,7 +236,7 @@ function applyI18n() {
   $("ex-p").textContent = t("exP");
   $("btn-export-go").textContent = t("exGo");
   $("btn-export-close").textContent = t("exClose");
-  $("btn-auto").textContent = t("btnAuto");
+  $("btn-auto").querySelector("span").textContent = t("btnAuto");
   $("set-h").textContent = t("setH");
   $("set-lang-h").textContent = t("setLang");
   $("set-ai-h").textContent = t("aiH");
@@ -1719,7 +1720,7 @@ document.getElementById("btn-export-go").onclick = async () => {
       doc.addImage(img, "JPEG", 0, 0, 148, 210);
     }
     await restoreState(snapshot);
-    download(doc.output("datauristring"), "shibook.pdf");
+    download(doc.output("datauristring"), "pageful.pdf");
     toast(t("toastExported"));
   } finally {
     overlay.hidden = true;
