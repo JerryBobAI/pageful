@@ -4,7 +4,7 @@
 import * as fabric from "fabric";
 import { PAGE_W, PAGE_H, makeTextures } from "./textures.js";
 import { STICKERS, DECOR_IDS } from "./stickers.js";
-import { TEMPLATES, applyTemplate, addPhotoObject } from "./templates.js";
+import { TEMPLATES, applyTemplate, addPhotoObject, slotPlaceholdersFrom } from "./templates.js";
 import { exportPageImage, download } from "./exporter.js";
 import { jsPDF } from "jspdf";
 import { addPhotoFile, deletePhoto, getPhotoMids, loadLibrary, saveLibrary } from "./photostore.js";
@@ -1248,7 +1248,15 @@ function deleteActive() {
   if (!ao) return;
   if (ao.isType?.("i-text") && ao.isEditing) return;
   const targets = ao.getObjects?.() ?? [ao];
+  const placeholders = targets
+    .filter((t) => t.kind === "photo" && t.slotIndex != null && t.slotIndex >= 0) // -1=散放哨兵，不恢复
+    .flatMap((t) => slotPlaceholdersFrom(t)); // 槽照片删除后恢复虚线占位符
   canvas.remove(...targets);
+  if (placeholders.length) {
+    canvas.add(...placeholders);
+    canvas.sendObjectToBack(placeholders[0]); // slot 沉底，hint 紧贴其上
+    canvas.moveObjectTo(placeholders[1], 1);
+  }
   canvas.discardActiveObject();
   canvas.requestRenderAll();
   playSfx("tear"); // 撕纸：元素被撕掉

@@ -39,6 +39,18 @@ function slotHint({ x, y, w, h, tilt = 0, slotIndex, text = "photo here" }) {
   });
 }
 
+// 照片删除后按其几何重建槽占位符——入槽时照片复制了槽的 left/top/angle，显示尺寸=槽尺寸
+export function slotPlaceholdersFrom(photo) {
+  const geo = {
+    x: photo.left, y: photo.top,
+    w: (photo.width ?? 0) * (photo.scaleX ?? 1),
+    h: (photo.height ?? 0) * (photo.scaleY ?? 1),
+    tilt: photo.angle || 0,
+    slotIndex: photo.slotIndex,
+  };
+  return [slotRect(geo), slotHint(geo)];
+}
+
 async function addTape(canvas, url, { x, y, angle, scale = 1 }) {
   const img = await fabric.FabricImage.fromURL(url);
   img.set({
