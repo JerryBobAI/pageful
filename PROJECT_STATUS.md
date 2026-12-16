@@ -20,7 +20,7 @@ MVP 已完成并通过 headless 冒烟（2026-12-16，26/26 PASS）。决策记�
 - **AI 增强（BYOK）**：Settings 弹层里配 OpenAI 兼容视觉模型；有 KEY 时自动排布走语义识别；KEY 只存浏览器 localStorage
 - **Settings（右上角 ⚙）**：四区块——Language（就地切换不重载）、AI auto-annotation、Version（v0.9.0 trial）、License（Trial + Unlock → 付费弹窗；**顶栏只留一个「导出」**，去水印入口收进这里）
 - **导出**：单页 300DPI PNG + 整本 PDF（jsPDF A5，页面勾选）；免费带水印，$9.9 去水印
-- **3D 翻页书预览（📖 预览按钮）**：CSS 3D 双页对开（perspective + preserve-3d + rotateY(-180deg) + backface-visibility），cover 深色封面 + 书脊渐变阴影 + 翻页音效；页序映射 leaf k 正=2k 背=2k+1，z-index 翻后 i 未翻 length-i；busy 遮罩逐页离屏快照后打开；ESC/✕ 关闭
+- **3D 翻页书预览（📖 预览按钮）**：CSS 3D 双页对开（perspective + preserve-3d + rotateY(-180deg) + backface-visibility），cover 封面 + 书脊渐变阴影 + 翻页音效；页序映射 leaf k 正=2k 背=2k+1，z-index 翻后 i 未翻 length-i（**动画中叶临时压顶**，落定归位——否则被相邻叶盖住视觉跳页）；busy 遮罩逐页离屏快照后打开；ESC/✕ 关闭；**活页手帐视觉**：三个金属环跨书脊 + 装订边打孔（孔与环同锚 26%/50%/74%，`calc(pos% - 半高)` 对齐；back 面孔条贴右缘——face 自转 180 后局部左缘镜像到页外侧）+ 翻页 SVG chevron 圆钮 + 暖亚麻 radial 渐变背景
 - **页签 hover 快照气泡**：hover 400ms 浮出该页 0.35x 快照（#tab-peek 固定定位防溢出），移开/页签重建即收
 - **页快照管线**：`renderPageShot(i, mult)` 离屏 StaticCanvas + `hydratePageJSON` 回填 idb:/bg: 引用 → jpeg dataURL；`"i:mult"` 键缓存、scheduleSave 即失效；未存档页 fallback `applyTemplate`（**离屏 StaticCanvas 无 discardActiveObject——applyTemplate 里必须可选调用 `?.()`，曾致 fallback 页全白**）
 - **init 字体竞速**：`fonts.ready` 实测可拖 7s+（Google Fonts CDN 慢加载窗口，headless 探针只等 4–5s 会误判「页面挂死」）——2.5s 竞速先初始化，字体就绪后后台 `initDimensions()` 全量重排补渲染
