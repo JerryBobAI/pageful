@@ -1,13 +1,17 @@
 {
-  // Pageful 独立 Worker（assets-only，无逻辑层）：与 onemac 主站完全解耦，
-  // 迭代只 deploy 本目录，不动 onemac 生产 worker。
+  // Pageful 独立 Worker：canonical 挂主站工具区路径（onemac.fun/tools/pageful*，
+  // 比主站 custom_domain 更具体的 pattern，path route 接管）——迭代只 deploy 本目录，
+  // 不动 onemac 生产 worker；pageful.onemac.fun 保留仅作 301 保链（worker.js）
   "name": "pageful",
+  "main": "worker.js",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application" // SPA：任意路径刷新回 index.html
   },
   "routes": [
+    { "pattern": "onemac.fun/tools/pageful*", "zone_name": "onemac.fun" },
     { "pattern": "pageful.onemac.fun", "custom_domain": true }
   ]
 }

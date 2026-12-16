@@ -3,7 +3,8 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { chromium } = require("/Users/baoxiehao/Workspace/Creation/cat-chores/node_modules/playwright");
 
-const BASE = "http://localhost:4176";
+// wrangler dev（本地保真：assets+SPA fallback+子域 302 同线上逻辑）；旧 4176 http.server 无 rewrite 已退役
+const BASE = process.env.SMOKE_BASE ?? "http://localhost:8788/tools/pageful";
 const OUT = "/tmp/shibook-smoke";
 import { mkdirSync } from "node:fs";
 mkdirSync(OUT, { recursive: true });
