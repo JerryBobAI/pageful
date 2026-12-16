@@ -144,6 +144,7 @@ const I18N = {
     btnAuto: "✨ Auto layout", alRangeH: "Auto layout",
     alRangeP: "Photos fill the slots automatically; existing content in the chosen range will be redone. Photos not yet used go first.",
     alRangeAll: "Whole book", alRangePage: "This page only", alNoPhotos: "Upload some photos first",
+    alAllConfirmH: "Lay out the whole book?", alAllConfirmP: "Every page will be redone with the plan — existing layouts cannot be recovered.", alAllConfirmYes: "Redo all pages",
     alDone: "Book laid out (basic)", alDoneAI: "Book laid out with AI captions",
     alAIFail: "AI failed — used basic layout instead",
     busyAI: "AI is looking at your photos…", busyLayout: "Laying out your book…",
@@ -196,6 +197,7 @@ const I18N = {
     btnAuto: "✨ 自动排布", alRangeH: "自动排布",
     alRangeP: "照片会自动铺进槽位，所选范围的现有内容会重做；没用过的照片优先。",
     alRangeAll: "排布整本", alRangePage: "只排这一页", alNoPhotos: "先上传几张照片",
+    alAllConfirmH: "排布整本？", alAllConfirmP: "所有页面会按计划重做，现有排版无法找回。", alAllConfirmYes: "重排所有页",
     alDone: "排布完成（基础模式）", alDoneAI: "排布完成（AI 批注）",
     alAIFail: "AI 失败 — 已用基础排布兜底",
     busyAI: "AI 正在识别照片内容…", busyLayout: "正在排布整本相册…",
@@ -615,6 +617,23 @@ async function addPage() {
   toast(t("toastPageAdded"));
 }
 
+// 弹窗统一关闭口：✕ 与 ESC 都是「返回/取消」，走 mask._onCancel（未注册时仅隐藏）
+function closeModal(m) {
+  m.classList.remove("show");
+  const fn = m._onCancel;
+  m._onCancel = null;
+  fn?.();
+}
+document.addEventListener("click", (e) => {
+  const x = e.target.closest(".modal-x");
+  if (x) closeModal(x.closest(".modal-mask"));
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const masks = [...document.querySelectorAll(".modal-mask.show")];
+  if (masks.length) closeModal(masks[masks.length - 1]); // 最上层
+});
+
 // modal-confirm 多方共用（换模板/删页/整本重排）：每次打开设全套文案，防上次的残留
 function askConfirm(h, p, yes, no) {
   return new Promise((resolve) => {
@@ -626,12 +645,14 @@ function askConfirm(h, p, yes, no) {
     m.classList.add("show");
     const done = (v) => {
       m.classList.remove("show");
+      m._onCancel = null;
       m.onclick = null;
       resolve(v);
     };
+    m._onCancel = () => done(null); // ✕/ESC 接进第三态：双按钮选择弹窗（如排布范围）里 no 也是有效选项，不能混
     document.getElementById("btn-cf-yes").onclick = () => done(true);
     document.getElementById("btn-cf-no").onclick = () => done(false);
-    m.onclick = (e) => { if (e.target === m) done(null); }; // 遮罩=取消第三态：双按钮选择弹窗（如排布范围）里 no 也是有效选项，不能混
+    m.onclick = (e) => { if (e.target === m) done(null); }; // 遮罩=取消第三态
   });
 }
 
@@ -1354,12 +1375,15 @@ function usedPhotoIds() {
   return used;
 }
 
-// 范围弹窗（"排布整本"=yes / "只排这一页"=no / 点遮罩取消）
+// 范围弹窗：默认轻动作「只排这一页」在上，「排布整本」在下且需二次确认（✕/遮罩/ESC=取消）
 document.getElementById("btn-auto").onclick = async () => {
   if (!library.length) return toast(t("alNoPhotos"));
-  const all = await askConfirm(t("alRangeH"), t("alRangeP"), t("alRangeAll"), t("alRangePage"));
-  if (all === null) return;
-  runAutoLayout(all ? "all" : "page");
+  const page = await askConfirm(t("alRangeH"), t("alRangeP"), t("alRangePage"), t("alRangeAll"));
+  if (page === null) return;
+  if (page) return runAutoLayout("page");
+  const sure = await askConfirm(t("alAllConfirmH"), t("alAllConfirmP"), t("alAllConfirmYes"), t("cfNo"));
+  if (!sure) return;
+  runAutoLayout("all");
 };
 
 async function runAutoLayout(range = "all") {

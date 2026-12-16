@@ -314,12 +314,28 @@
   }
   .modal-mask.show { display: flex; }
   .modal {
+    position: relative;
     background: var(--panel);
     border-radius: 12px;
     padding: 26px 30px;
     width: 340px;
     box-shadow: 0 12px 40px rgba(0,0,0,0.25);
   }
+  .modal-x {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--ink-soft);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .modal-x:hover { background: var(--line); color: var(--ink); }
   .modal h2 { font-size: 18px; margin-bottom: 6px; font-weight: normal; }
   .modal h3 {
     font-size: 13px;
@@ -465,6 +481,7 @@
 
 <div class="modal-mask" id="modal-paid">
   <div class="modal">
+    <button class="modal-x" aria-label="Close">✕</button>
     <h2>去水印高清导出</h2>
     <p>去掉右下角水印，导出 300 DPI 印刷级 PNG，可直接送印 A5 硬壳纪念册（¥149，人工对接）。</p>
     <button class="btn primary" id="btn-paid-go">¥19.9 解锁单册</button>
@@ -475,6 +492,7 @@
 
 <div class="modal-mask" id="modal-export">
   <div class="modal">
+    <button class="modal-x" aria-label="Close">✕</button>
     <h2 id="ex-h">导出整本 PDF</h2>
     <p id="ex-p">选择要导出的页面（300 DPI 印刷级，免费版每页带试用水印）。</p>
     <div id="export-pages" style="display:flex; flex-direction:column; gap:6px; margin-bottom:8px;"></div>
@@ -493,6 +511,7 @@
 
 <div class="modal-mask" id="modal-settings">
   <div class="modal">
+    <button class="modal-x" aria-label="Close">✕</button>
     <h2 id="set-h">设置</h2>
     <h3 id="set-lang-h">语言 · Language</h3>
     <div class="lang-row">
@@ -519,6 +538,7 @@
 
 <div class="modal-mask" id="modal-confirm">
   <div class="modal">
+    <button class="modal-x" aria-label="Close">✕</button>
     <h2 id="cf-h">换模板会清掉本页内容</h2>
     <p id="cf-p">这页已有照片和排版，换模板会用新模板重做本页，现有内容无法找回。</p>
     <button class="btn primary" id="btn-cf-yes">重做本页</button>

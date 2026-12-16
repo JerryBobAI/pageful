@@ -315,6 +315,12 @@ await page.waitForFunction(
   () => document.getElementById("modal-confirm").classList.contains("show"),
   null, { timeout: 5000, polling: 250 }
 );
+// 新交互链：上=This page only（默认），点下=Whole book → 二次确认弹层（cf-h 文本变化为证）→ 确认
+await page.click("#btn-cf-no");
+await page.waitForFunction(
+  () => /whole book|排布整本/.test(document.getElementById("cf-h").textContent),
+  null, { timeout: 5000, polling: 250 }
+);
 await page.click("#btn-cf-yes");
 await page.waitForFunction(
   () => document.getElementById("toast").classList.contains("show") &&

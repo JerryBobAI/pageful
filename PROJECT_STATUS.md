@@ -13,9 +13,10 @@ MVP 已完成并通过 headless 冒烟（2026-12-16，26/26 PASS）。决策记�
 - **手写字体**：4 个 swatch（默认楷体栈 / **马善政楷书** / **志莽行书** / **龙藏**，后三个 Google Fonts 中文手写体按需切片）——拉丁走 Caveat，中文走所选手写体；点击应用：有选中文字改选中，无选中设为新增默认
 - **手写字体**：**两行选择器**——EN 行（Caveat 默认/Patrick Hand/Gochi Hand）+ 中文行（快乐体默认/马善政楷书/志莽行书/龙藏），自由组合成字体栈 `EN, ZH, cursive`（拉丁命中英文、中文命中中文字体；楷体非手写已按用户裁决移除）
 - **动效+音效**（手绘感）：入场动效 `animatePlace`（easeOutBack 拍上回弹+微角度摇摆+淡入；非中心原点只淡入摇摆；槽位错峰 50ms 浮现）+ **8 条 Stable Audio 本机生成纸质 sfx**（贴纸拍上 slap/照片落槽 drop/翻页 turn/撕纸删除 tear/写字沙沙 scribble/按钮轻点 click/**拖动滑移 slide（loop 循环）**/**库照片剥离 peel**，候选频谱画像挑选：lf<150Hz 轰鸣检测+attack 瞬态对比+loop 平稳性（能量变异系数+突变窗）；mp3 mono 96k 共 ~120KB）+ WebAudio 播放器（惰性解码缓存、首次手势 resume、60ms 去重、失败静默、**截播 duration**——打字 tick 复用长沙沙前 250ms、**循环 start/stop**——拖动起停）——**接线**：贴纸 slap、照片 drop、页签 turn、**加页 turn（点击瞬间播，放 switchPage 尾部会落在 applyTemplate 之后迟到）**、页面元素删除 tear、库照片删除 peel（与页面撕下区分）、加字+双击进编辑态（`text:editing:entered`）+**打字内容变化（`text:changed` 每键短划 0.15 音量）** scribble、**拖画布元素+拖页签 slide loop（object:moving 真动才响、mouse:up/dragend 停）**、通用小按钮 click（音量 0.18）；**动画与撤销/存档的时序**：`pushHistoryNow` 动画中不入栈（收尾推终态）、`settleAnims()` 切页/撤销前等动画收尾（必须在改 `current` 前调，否则写错页键）、`restoring` 锁防恢复并发、`placeGen` 代际作废残余 rAF
-- **模板**：6 个——cover / timeline / collage / polaroid / journal / grid，照片自动 cover-crop 入槽；无空槽时拍立得散放
+- **模板**：6 个——cover / timeline / collage / polaroid / journal / grid，照片自动 cover-crop 入槽（cropX/Y 裁左上，右下裁走 width/height=裁切窗口——fabric v6 只认 cropX/cropY，cropX2/Y2 是无效属性，曾致照片右下残余溢出）；无空槽时拍立得散放
 - **交互**：点空槽弹文件选择、拖图片文件入画布按落点找槽；换模板/自动排布有内容先弹确认层；撤销/重做（⌘Z / ⇧⌘Z，每页独立 40 步栈）
-- **自动排布**：✨ 点按弹**范围选择**（「排布整本」/「只排这一页」，默认后者是语义上的轻动作；点遮罩=取消第三态，`askConfirm` 返回 null 与 no 按钮区分）+ **未用照片优先**（`usedPhotoIds` 扫各页存档+当前画布，fresh 保持库序在前、seen 随机打乱在后——都用过就换随机次序；AI 模式同序传参语义挑选）；单页路径不走 switchPage（绕过其 settleAnims，入口统一补）；照片不够循环复用；照片入槽 + caption + slot-note + 点缀贴纸；规则式兜底
+- **自动排布**：✨ 点按弹**范围选择**（默认轻动作「只排这一页」在上、「排布整本」在下，选整本需**二次确认**层；✕/遮罩/ESC=取消第三态，`askConfirm` 返回 null 与 no 按钮区分）+ **未用照片优先**（`usedPhotoIds` 扫各页存档+当前画布，fresh 保持库序在前、seen 随机打乱在后——都用过就换随机次序；AI 模式同序传参语义挑选）；单页路径不走 switchPage（绕过其 settleAnims，入口统一补）；照片不够循环复用；照片入槽 + caption + slot-note + 点缀贴纸；规则式兜底
+- **弹窗统一关闭口**：4 个 modal（settings/export/paid/confirm）右上角都有 ✕，**ESC 泛化关闭最上层 show 的弹窗**——全局委托 `.modal-x` + keydown，走 `mask._onCancel`（未注册时仅隐藏）；confirm 弹窗把 ✕/ESC 接进取消第三态
 - **AI 增强（BYOK）**：Settings 弹层里配 OpenAI 兼容视觉模型；有 KEY 时自动排布走语义识别；KEY 只存浏览器 localStorage
 - **Settings（右上角 ⚙）**：四区块——Language（就地切换不重载）、AI auto-annotation、Version（v0.9.0 trial）、License（Trial + Unlock → 付费弹窗；**顶栏只留一个「导出」**，去水印入口收进这里）
 - **导出**：单页 300DPI PNG + 整本 PDF（jsPDF A5，页面勾选）；免费带水印，$9.9 去水印
