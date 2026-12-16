@@ -200,6 +200,7 @@ async function tplPolaroid(canvas) {
       angle: f.tilt, fill: "#fffdf8",
       stroke: "#d8cfc0", strokeWidth: 2, rx: 3, ry: 3,
       selectable: false, evented: false,
+      kind: "card", // 拍立得白卡：散放避让要认识它（照片别叠在卡上）
       shadow: new fabric.Shadow({ color: "rgba(0,0,0,0.14)", blur: 8, offsetX: 2, offsetY: 4 }),
     }));
     canvas.add(slotRect({ x: f.x, y: f.y, w: f.w, h: f.h, tilt: f.tilt, slotIndex: f.i }));
@@ -347,7 +348,7 @@ export async function addPhotoObject(canvas, src, photoId, slotOverride = null) 
     ];
     const rects = canvas
       .getObjects()
-      .filter((o) => o.kind === "photo" || o.kind === "slot")
+      .filter((o) => o.kind === "photo" || o.kind === "slot" || o.kind === "card")
       .map((o) => {
         const ow = (o.width ?? 0) * (o.scaleX ?? 1);
         const oh = (o.height ?? 0) * (o.scaleY ?? 1);
@@ -371,11 +372,19 @@ export async function addPhotoObject(canvas, src, photoId, slotOverride = null) 
       );
       if (!clash) { px = cx; py = cy; found = true; break; }
     }
-    if (!found && rects.length) {
-      // 全部撞车：贴着最后一张照片右下角外 18%，拍立得叠放
-      const r = rects[rects.length - 1];
-      px = Math.min(PAGE_W - w / 2 - 20, r.cx + r.w / 2 + w * 0.18);
-      py = Math.min(PAGE_H - h / 2 - 20, r.cy + r.h / 2 + h * 0.18);
+    if (!found) {
+      // 全部撞车：贴着最后一张「照片」右下角外 18% 拍立得叠放——
+      // 不能贴卡（rects 含 card），贴完会叠回另一张卡上；无照片时放页中心（可拖走）
+      const photos = canvas.getObjects().filter((o) => o.kind === "photo");
+      const last = photos[photos.length - 1];
+      if (last) {
+        const lw = (last.width ?? 0) * (last.scaleX ?? 1);
+        const lh = (last.height ?? 0) * (last.scaleY ?? 1);
+        const lcx = last.originX === "center" ? last.left : last.left + lw / 2;
+        const lcy = last.originY === "center" ? last.top : last.top + lh / 2;
+        px = Math.min(PAGE_W - w / 2 - 20, lcx + lw / 2 + w * 0.18);
+        py = Math.min(PAGE_H - h / 2 - 20, lcy + lh / 2 + h * 0.18);
+      }
     }
     img.set({
       left: px, top: py,
