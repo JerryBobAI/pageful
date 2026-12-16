@@ -20,12 +20,17 @@ MVP 已完成并通过 headless 冒烟（2026-12-16，26/26 PASS）。决策记�
 - **AI 增强（BYOK）**：Settings 弹层里配 OpenAI 兼容视觉模型；有 KEY 时自动排布走语义识别；KEY 只存浏览器 localStorage
 - **Settings（右上角 ⚙）**：四区块——Language（就地切换不重载）、AI auto-annotation、Version（v0.9.0 trial）、License（Trial + Unlock → 付费弹窗；**顶栏只留一个「导出」**，去水印入口收进这里）
 - **导出**：单页 300DPI PNG + 整本 PDF（jsPDF A5，页面勾选）；免费带水印，$9.9 去水印
+- **3D 翻页书预览（📖 预览按钮）**：CSS 3D 双页对开（perspective + preserve-3d + rotateY(-180deg) + backface-visibility），cover 深色封面 + 书脊渐变阴影 + 翻页音效；页序映射 leaf k 正=2k 背=2k+1，z-index 翻后 i 未翻 length-i；busy 遮罩逐页离屏快照后打开；ESC/✕ 关闭
+- **页签 hover 快照气泡**：hover 400ms 浮出该页 0.35x 快照（#tab-peek 固定定位防溢出），移开/页签重建即收
+- **页快照管线**：`renderPageShot(i, mult)` 离屏 StaticCanvas + `hydratePageJSON` 回填 idb:/bg: 引用 → jpeg dataURL；`"i:mult"` 键缓存、scheduleSave 即失效；未存档页 fallback `applyTemplate`（**离屏 StaticCanvas 无 discardActiveObject——applyTemplate 里必须可选调用 `?.()`，曾致 fallback 页全白**）
+- **init 字体竞速**：`fonts.ready` 实测可拖 7s+（Google Fonts CDN 慢加载窗口，headless 探针只等 4–5s 会误判「页面挂死」）——2.5s 竞速先初始化，字体就绪后后台 `initDimensions()` 全量重排补渲染
 - **存储**：IndexedDB 三档照片 + localStorage 引用化瘦身（`idb:`/`bg:` 引用，恢复回填）；无后端，照片不出本地
 - **i18n**：英文默认，`?lang=zh` 切中文；applyI18n 全键化
 
 ## 验证
 
 - `node scripts/smoke.mjs`（Playwright headless）**31/31 PASS**：模板渲染、**库空点槽直接弹文件框**、上传只进库、缩略图入槽、贴纸、换页、**点槽分流（库有图不弹框+槽高亮待填+库图点击填槽）**、拖放入槽、换模板确认（取消/重做含**照片复用+已删库照片跳过**）、撤销重做（**动画时序修复后全绿**）、持久化恢复、Settings、单一导出入口、深浅按钮禁用态、字体 swatch（EN 3+ZH 4）、贴纸 36、库照片删除（副本保留）、**新建空白页**、页签 ✕ 删除+键平移、**共用确认弹层无文案残留**、自动排布（范围弹窗+整本路径）、恢复回归、整本 PDF、中文 i18n
+- 3D 书探针：hover 气泡浮出/收起、书打开（leaves×2 全 img）、翻页指示 2/5、翻回、ESC 关书全过；线上 pageful.onemac.fun 真浏览器冒烟（含全 fallback 快照路径）通过
 - 音效 headless 探针（AudioBufferSource start/stop hook + **buffer.duration 匹配**——采样率随系统设备波动，长度映射会整批 miss）：8 条 sfx 全响、拖动 slide loop 起/停、打字逐键短划（150ms 间隔）、页签/贴纸回归
 - 排布探针：**单页排布选未用照片**、其他页存档不动、整本 ordered 序与 BOOK_PLAN 分配精确吻合
 - 音效链路 headless 验证：四种 sfx（0.84/1.07/1.71/1.04s）AudioBufferSource 全部实际播放、mp3 无 404
