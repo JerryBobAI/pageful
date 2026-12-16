@@ -404,10 +404,15 @@
   #tab-peek img { display: block; width: 190px; height: auto; border-radius: 4px; }
 
   /* ── 3D 翻页书预览 ── */
-  #book-view { background: radial-gradient(ellipse at 50% 42%, #b0a189, #93836c 78%); } /* 暖亚麻桌面：不透明，底下编辑器不能透出来 */
+  /* 暖亚麻桌面：细噪点抖动层打散 radial 渐变的 banding（等色阶环——「桌上好几圈描线」的元凶） */
+  #book-view {
+    background:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.055'/%3E%3C/svg%3E"),
+      radial-gradient(ellipse at 50% 42%, #b0a189, #93836c 78%);
+  }
   .book-stage { display: flex; flex-direction: column; align-items: center; gap: 16px; }
   .book {
-    --bh: min(68vh, 700px);
+    --bh: min(82vh, 950px);
     --pw: calc(var(--bh) * 874 / 1240);
     position: relative;
     width: calc(var(--pw) * 2);
@@ -474,23 +479,36 @@
   .book-cover-face { background: #4a4238; }
   .book-cover-face img { opacity: 1; }
   .book .ring {
-    /* 活页线圈（黑色金属）：跨书脊，压在所有叶之上；中心与孔同锚（26%/50%/74%，半高 18px）；同向倾斜出螺旋感 */
+    /* 活页线圈（黑色金属）：环宽=两孔间距（30px，环脚压 ±14px 的孔），
+       环平面垂直于页绕书脊轴——rotateY(62°) 把深度方向压成 ~14px 视觉宽的窄椭圆，
+       perspective 下左右端远近不同产生透视变形；中心与孔同锚（26%/50%/74%，半高 20px） */
     position: absolute;
     left: 50%;
-    width: 24px;
-    height: 36px;
-    transform: translateX(-50%) rotate(-18deg);
-    border: 3px solid #26221e;
+    width: 30px;
+    height: 40px;
+    transform: translateX(-50%) rotateY(62deg);
+    border: 3.5px solid #26221e;
     border-radius: 50%;
     box-shadow:
-      inset 0 2px 2px rgba(255,255,255,0.3),
-      inset 0 -2px 3px rgba(0,0,0,0.6),
-      0 2px 5px rgba(40,32,24,0.4);
+      inset 1px 1px 1px rgba(255,255,255,0.35),
+      inset -1px -2px 2px rgba(0,0,0,0.65),
+      1px 2px 4px rgba(40,32,24,0.45);
     z-index: 60;
     pointer-events: none;
   }
   .book { cursor: pointer; } /* 点书页翻页：右半向后、左半往回 */
-  #book-ind { font-size: 13px; color: rgba(255,252,245,0.85); text-align: center; letter-spacing: 1px; }
+  /* 页码直接印在纸面：右页右下角 / 左页左下角（印刷书 folio 惯例；封面/空面不放） */
+  .folio {
+    position: absolute;
+    bottom: 16px;
+    font-family: Caveat, cursive;
+    font-size: 17px;
+    color: rgba(74, 66, 56, 0.6);
+    z-index: 3;
+    pointer-events: none;
+  }
+  .leaf .face.front .folio { right: 18px; }
+  .leaf .face.back .folio { left: 18px; } /* back 与叶翻转复合后局部坐标=视觉坐标，左=页外缘 */
 </style>
 </head>
 <body>
@@ -591,7 +609,6 @@
   <div class="book-stage">
     <button class="modal-x" aria-label="Close">✕</button>
     <div class="book" id="book"></div>
-    <div id="book-ind"></div>
   </div>
 </div>
 

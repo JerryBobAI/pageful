@@ -1612,6 +1612,14 @@ exportModal.onclick = (e) => { if (e.target === exportModal) exportModal.classLi
 let bookFlipped = 0;
 let bookLeaves = [];
 
+// 纸面页码（folio）：页码 = shots 索引 + 1（= 实际第几页）
+const mkFolio = (idx) => {
+  const f = document.createElement("span");
+  f.className = "folio";
+  f.textContent = String(idx + 1);
+  return f;
+};
+
 function buildBookLeaves(shots) {
   const book = document.getElementById("book");
   book.innerHTML = "";
@@ -1627,25 +1635,28 @@ function buildBookLeaves(shots) {
     const frontIdx = k === 0 ? 0 : 2 * k;
     const backIdx = 2 * k + 1;
     if (shots[frontIdx]) {
-      if (k === 0) front.classList.add("book-cover-face");
+      const isCover = k === 0;
+      if (isCover) front.classList.add("book-cover-face");
       const im = new Image();
       im.src = shots[frontIdx];
       im.draggable = false;
       front.appendChild(im);
+      if (!isCover) front.appendChild(mkFolio(frontIdx)); // 封面不放页码（印刷惯例）
     }
     if (shots[backIdx]) {
       const im = new Image();
       im.src = shots[backIdx];
       im.draggable = false;
       back.appendChild(im);
+      back.appendChild(mkFolio(backIdx));
     }
     leaf.appendChild(front);
     leaf.appendChild(back);
     book.appendChild(leaf);
     bookLeaves.push(leaf);
   }
-  // 活页线圈：静态跨书脊（叶是动态重建的，环跟在叶后面 append 压顶）；半高 18px 与 CSS 环同锚
-  for (const tp of ["calc(26% - 18px)", "calc(50% - 18px)", "calc(74% - 18px)"]) {
+  // 活页线圈：静态跨书脊（叶是动态重建的，环跟在叶后面 append 压顶）；半高 20px 与 CSS 环同锚
+  for (const tp of ["calc(26% - 20px)", "calc(50% - 20px)", "calc(74% - 20px)"]) {
     const ring = document.createElement("span");
     ring.className = "ring";
     ring.style.top = tp;
@@ -1659,8 +1670,6 @@ function updateBookState() {
     // 未翻叶从右往左压顶（cover 最上）；已翻叶按翻开顺序叠左侧；动画中的叶压一切
     leaf.style.zIndex = String(leaf._flipping ? bookLeaves.length + 1 : i < bookFlipped ? i : bookLeaves.length - i);
   });
-  const ind = document.getElementById("book-ind");
-  ind.textContent = bookFlipped === 0 ? "—" : `${Math.min(bookFlipped * 2, pages.length)}/${pages.length}`;
 }
 
 function flipBook(dir) {
