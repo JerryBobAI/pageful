@@ -302,16 +302,19 @@ export async function addPhotoObject(canvas, src, photoId, slotOverride = null) 
   const slot = slotOverride ?? nextEmptySlotIndex(canvas);
 
   if (slot) {
-    // cover-crop 填槽
+    // cover-crop 填槽：四边裁切（cropX/Y 左上 + cropX2/Y2 右下）——只裁左上会右下溢出槽
     const w = slot.width ?? slot.getScaledWidth();
     const h = slot.height ?? slot.getScaledHeight();
     const s = Math.max(w / img.width, h / img.height) * 1.02;
+    const cropX = Math.max(0, (img.width - w / s) / 2);
+    const cropY = Math.max(0, (img.height - h / s) / 2);
     img.set({
       left: slot.left, top: slot.top,
       angle: slot.angle || 0,
       scaleX: s, scaleY: s,
-      cropX: Math.max(0, (img.width - w / s) / 2),
-      cropY: Math.max(0, (img.height - h / s) / 2),
+      cropX, cropY,
+      cropX2: Math.max(0, img.width - cropX - w / s),
+      cropY2: Math.max(0, img.height - cropY - h / s),
       originX: "left", originY: "top",
       shadow: new fabric.Shadow({ color: "rgba(0,0,0,0.18)", blur: 8, offsetX: 2, offsetY: 4 }),
     });

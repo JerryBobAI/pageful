@@ -769,24 +769,33 @@ fileInput.onchange = async () => {
   await handleFiles([...fileInput.files], { autoAdd: pendingSlot !== null });
   fileInput.value = "";
 };
-fileInput.addEventListener("cancel", () => { pendingSlot = null; });
+fileInput.addEventListener("cancel", () => {
+  pendingSlot = null;
+  clearSlotPulse(); // 取消选择：槽退出待填高亮
+});
 
-// 点击空槽（或其提示文字）：库空直接开文件选择；库有图则高亮待填态，左侧点图即填入
+// 点击空槽（或其提示文字）：已选中的再点一次直接弹文件框（传新照的快捷路径）；
+// 库空直接开文件选择；库有图则高亮待填态，左侧点图即填入
 canvas.on("mouse:down", (e) => {
   const o = e.target;
   if (!o || (o.kind !== "slot" && o.kind !== "slot-hint")) {
     clearSlotPulse(); // 点到别处：取消待填态
     return;
   }
-  pendingSlot =
+  const slot =
     canvas
       .getObjects()
       .find((s) => s.kind === "slot" && s.slotIndex === o.slotIndex) ?? null;
-  if (!pendingSlot) return;
+  if (!slot) return;
+  if (pendingSlot === slot) {
+    fileInput.click(); // 二次点击：直接选文件（pendingSlot 保持，选择后照常入槽）
+    return;
+  }
+  pendingSlot = slot;
   if (library.length === 0) {
     fileInput.click(); // 库空：没有可填的图，直接选文件
   } else {
-    pulseSlot(pendingSlot);
+    pulseSlot(slot);
     toast(t("toastPickFromLib"));
   }
 });
