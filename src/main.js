@@ -1644,6 +1644,13 @@ function buildBookLeaves(shots) {
     book.appendChild(leaf);
     bookLeaves.push(leaf);
   }
+  // 活页金属环：静态跨书脊（叶是动态重建的，环跟在叶后面 append 压顶）
+  for (const tp of ["calc(26% - 21px)", "calc(50% - 21px)", "calc(74% - 21px)"]) {
+    const ring = document.createElement("span");
+    ring.className = "ring";
+    ring.style.top = tp;
+    book.appendChild(ring);
+  }
 }
 
 function updateBookState() {
