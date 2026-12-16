@@ -1649,8 +1649,8 @@ function buildBookLeaves(shots) {
 function updateBookState() {
   bookLeaves.forEach((leaf, i) => {
     leaf.classList.toggle("flipped", i < bookFlipped);
-    // 未翻叶从右往左压顶（cover 最上）；已翻叶按翻开顺序叠左侧
-    leaf.style.zIndex = String(i < bookFlipped ? i : bookLeaves.length - i);
+    // 未翻叶从右往左压顶（cover 最上）；已翻叶按翻开顺序叠左侧；动画中的叶压一切
+    leaf.style.zIndex = String(leaf._flipping ? bookLeaves.length + 1 : i < bookFlipped ? i : bookLeaves.length - i);
   });
   const ind = document.getElementById("book-ind");
   ind.textContent = bookFlipped === 0 ? "—" : `${Math.min(bookFlipped * 2, pages.length)}/${pages.length}`;
@@ -1662,6 +1662,15 @@ function flipBook(dir) {
   const next = bookFlipped + dir;
   if (next < 0 || next > bookLeaves.length) return;
   if (bookFlipped === next) return;
+  // 动画中的叶临时提到最高层，落定后归位终态 z——否则翻转前半程被相邻未翻页盖住，
+  // 视觉跳变成「瞬间翻完露出下一页」（正翻第一页/回翻最后一页最明显）
+  const moving = dir > 0 ? bookLeaves[bookFlipped] : bookLeaves[next];
+  moving._flipping = true;
+  clearTimeout(moving._flipT);
+  moving._flipT = setTimeout(() => {
+    moving._flipping = false;
+    updateBookState();
+  }, 900); // 略长于 .leaf transition 0.85s，transitionend 兜底用不上时归位
   bookFlipped = next;
   updateBookState();
   playSfx("turn"); // 翻页纸声——与页签/加页同源
