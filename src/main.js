@@ -1655,8 +1655,8 @@ function buildBookLeaves(shots) {
     book.appendChild(leaf);
     bookLeaves.push(leaf);
   }
-  // 活页线圈：静态跨书脊（叶是动态重建的，环跟在叶后面 append 压顶）；半高 20px 与 CSS 环同锚
-  for (const tp of ["calc(26% - 20px)", "calc(50% - 20px)", "calc(74% - 20px)"]) {
+  // 活页线圈：静态跨书脊（叶是动态重建的，环跟在叶后面 append 压顶）；半高 21px 与 CSS 环同锚
+  for (const tp of ["calc(26% - 21px)", "calc(50% - 21px)", "calc(74% - 21px)"]) {
     const ring = document.createElement("span");
     ring.className = "ring";
     ring.style.top = tp;

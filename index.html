@@ -337,6 +337,9 @@
     cursor: pointer;
   }
   .modal-x:hover { background: var(--line); color: var(--ink); }
+  /* 书视图是深色亚麻背景：默认 ✕（透明底+淡棕灰字）看不见，换深色玻璃底+米白字 */
+  #book-view .modal-x { color: rgba(255,252,245,0.9); background: rgba(52,43,33,0.5); }
+  #book-view .modal-x:hover { background: rgba(52,43,33,0.75); color: #fffaf2; }
   .modal h2 { font-size: 18px; margin-bottom: 6px; font-weight: normal; }
   .modal h3 {
     font-size: 13px;
@@ -479,14 +482,14 @@
   .book-cover-face { background: #4a4238; }
   .book-cover-face img { opacity: 1; }
   .book .ring {
-    /* 活页线圈（黑色金属）：环宽=两孔间距（30px，环脚压 ±14px 的孔），
-       环平面垂直于页绕书脊轴——rotateY(62°) 把深度方向压成 ~14px 视觉宽的窄椭圆，
-       perspective 下左右端远近不同产生透视变形；中心与孔同锚（26%/50%/74%，半高 20px） */
+    /* 活页线圈（黑色金属）：环脚必须压过孔心（±14px）——视觉宽 = DOM宽·cosθ 要盖住两孔间距，
+       取 38px·cos40° ≈ 29px（半宽 14.5px），环脚从孔上横过、孔缘从环两侧露出=「套进洞」；
+       perspective 下左右端远近不同保留透视变形；中心与孔同锚（26%/50%/74%，半高 21px） */
     position: absolute;
     left: 50%;
-    width: 30px;
-    height: 40px;
-    transform: translateX(-50%) rotateY(62deg);
+    width: 38px;
+    height: 42px;
+    transform: translateX(-50%) rotateY(40deg);
     border: 3.5px solid #26221e;
     border-radius: 50%;
     box-shadow:
