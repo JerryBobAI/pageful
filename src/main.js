@@ -1247,7 +1247,12 @@ function deleteActive() {
   const ao = getActive();
   if (!ao) return;
   if (ao.isType?.("i-text") && ao.isEditing) return;
-  const targets = ao.getObjects?.() ?? [ao];
+  // 占位符是模板结构不可删（框选误扫空槽会永久丢槽位），只删内容元素
+  const targets = (ao.getObjects?.() ?? [ao]).filter(
+    (t) => t.kind !== "slot" && t.kind !== "slot-hint"
+  );
+  if (!targets.length) return;
+  canvas.discardActiveObject(); // 先出选：ActiveSelection 子对象坐标还原成画布系，占位符几何才不偏
   const placeholders = targets
     .filter((t) => t.kind === "photo" && t.slotIndex != null && t.slotIndex >= 0) // -1=散放哨兵，不恢复
     .flatMap((t) => slotPlaceholdersFrom(t)); // 槽照片删除后恢复虚线占位符
@@ -1257,7 +1262,6 @@ function deleteActive() {
     canvas.sendObjectToBack(placeholders[0]); // slot 沉底，hint 紧贴其上
     canvas.moveObjectTo(placeholders[1], 1);
   }
-  canvas.discardActiveObject();
   canvas.requestRenderAll();
   playSfx("tear"); // 撕纸：元素被撕掉
   scheduleSave();
