@@ -1414,14 +1414,19 @@ function photoBox(img) {
   return { cx, cy, w, h };
 }
 
-// 把 caption 贴在照片下方
+// 把 caption 贴在照片下方：单行短句（\n 折叠），12px 边距 + 30px 字号——
+// timeline 槽距只有 60px，旧 28px 边距 + 34px 字号需 ~68px 装不下，caption 底部
+// 会被后添加的下一张照片盖住（z 序照片在后）；多行 AI 长文还会溢出页缘/压过页脚元素
 function addCaption(img, text) {
   const { cx, cy, w, h } = photoBox(img);
-  const tObj = new fabric.IText(text, {
+  // 倾斜照片的角尖比原始盒低 sin(θ)·max(w,h)/2（collage 槽 ±4° ≈ 13px）——
+  // 12px 边距从旋转后的真实下角起算，不然 caption 会顶到照片下角
+  const tiltPad = Math.abs(Math.sin(((img.angle ?? 0) * Math.PI) / 180)) * Math.max(w, h) / 2;
+  const tObj = new fabric.IText(String(text).replace(/\s*\n+\s*/g, " ").trim(), {
     left: Math.min(Math.max(cx, 80), PAGE_W - 80),
-    top: Math.min(cy + h / 2 + 28, PAGE_H - 40),
+    top: Math.min(cy + h / 2 + 12 + tiltPad, PAGE_H - 40),
     originX: "center", originY: "top",
-    fontFamily: currentStack(), fontSize: 34, fill: "#8a7f6f",
+    fontFamily: currentStack(), fontSize: 30, fill: "#8a7f6f",
     angle: (Math.random() - 0.5) * 4,
     kind: "text",
   });
@@ -1431,11 +1436,12 @@ function addCaption(img, text) {
 }
 
 // 超宽文字自适应：先按比例缩字号，到下限仍超宽则截尾加省略号（AI 文案长度不可控）
-function fitText(t, maxW, minSize = 22) {
+// minKeep：截断保底字符数——slot-note 窄条区需更激进的截断才能不出页缘
+function fitText(t, maxW, minSize = 22, minKeep = 10) {
   if (t.width > maxW) {
     t.set({ fontSize: Math.max(minSize, Math.floor(t.fontSize * (maxW / t.width))) });
   }
-  while (t.width > maxW && t.text.length > 10) {
+  while (t.width > maxW && t.text.length > minKeep) {
     t.set({ text: t.text.slice(0, -2).trimEnd().replace(/…$/, "") + "…" });
   }
 }
@@ -1570,8 +1576,10 @@ async function runAutoLayout(range = "all") {
       const photo = placed.find((p) => p.slotIndex === hint.slotIndex);
       if (!photo) continue;
       const note = ai?.captions.get(photo.photoId);
-      hint.set({ text: note?.caption || ruleCaption(captionSeq++) });
-      fitText(hint, PAGE_W - hint.left - 30, 24); // 批注在槽右侧窄条区，超宽会出页缘
+      // \n 折叠单行：IText 多行会向下延伸撞下一槽照片（槽距 60px 装不下任何多行文本）
+      hint.set({ text: (note?.caption || ruleCaption(captionSeq++)).replace(/\s*\n+\s*/g, " ").trim() });
+      // 批注在槽右侧窄条区（预算 184px）：minKeep=8 截断后 8 字符 ×24px=192px，left 660+192=852 < 874 页内
+      fitText(hint, PAGE_W - hint.left - 30, 24, 8);
     }
     // AI 副标题只上封面：timeline/collage 无副标题槽位，盲目按文字序号找会覆盖照片批注
     pushHistoryNow();

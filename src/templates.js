@@ -117,10 +117,12 @@ async function tplTimeline(canvas) {
   ];
   slots.forEach((s, i) => {
     canvas.add(
-      slotRect({ x: 190, y: s.y, w: 430, h: 280, tilt: i % 2 === 0 ? -2 : 2, slotIndex: i })
+      // 倾角 ±1°：60px 槽距要塞 caption，±2° 时角尖上下各伸 7.5px、caption 字形
+      // 最坏会蹭到下一张照片的边（精确 AABB 实交 4-5px）；±1° 伸展 3.75px 留出净空
+      slotRect({ x: 190, y: s.y, w: 430, h: 280, tilt: i % 2 === 0 ? -1 : 1, slotIndex: i })
     );
     canvas.add(
-      slotHint({ x: 190, y: s.y, w: 430, h: 280, tilt: i % 2 === 0 ? -2 : 2, slotIndex: i })
+      slotHint({ x: 190, y: s.y, w: 430, h: 280, tilt: i % 2 === 0 ? -1 : 1, slotIndex: i })
     );
     canvas.add(
       new fabric.IText(s.label, {
