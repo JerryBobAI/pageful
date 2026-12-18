@@ -1,7 +1,7 @@
 // headless 冒烟：加载 → 模板渲染断言 → 上传照片入槽 → 换页 → 导出下载
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const { chromium } = require("/Users/baoxiehao/Workspace/Creation/cat-chores/node_modules/playwright");
+const { chromium } = require("/Users/baoxiehao/Workspace/.tools/browser/node_modules/playwright");
 
 // wrangler dev（本地保真：assets+SPA fallback+子域 302 同线上逻辑）；旧 4176 http.server 无 rewrite 已退役
 const BASE = process.env.SMOKE_BASE ?? "http://localhost:8788/tools/pageful";
@@ -10,6 +10,9 @@ import { mkdirSync } from "node:fs";
 mkdirSync(OUT, { recursive: true });
 
 const errors = [];
+// 第三方字体 CDN 偶发加载失败（ERR_CONNECTION_CLOSED）按设计被 init 字体竞速容忍——
+// 打印但不判失败，不然外部网络抖动会让套件间歇挂红
+const warnings = [];
 const results = [];
 function check(name, ok, detail = "") {
   results.push({ name, ok, detail });
@@ -19,11 +22,15 @@ const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
 page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
 page.on("console", (m) => {
-  if (m.type() === "error") errors.push(`console: ${m.text()}`);
+  if (m.type() !== "error") return;
+  const url = m.location()?.url ?? "";
+  const bucket = /fonts\.googleapis\.com|fonts\.gstatic\.com/.test(url) ? warnings : errors;
+  bucket.push(`console: ${m.text()} (${url})`);
 });
 
 // 1. 加载 + 模板渲染
-await page.goto(BASE, { waitUntil: "networkidle" });
+// 不等 networkidle：字体 CDN 抖动时连接悬挂重试会让它永不安静（应用不依赖网络安静，后面有 waitForFunction）
+await page.goto(BASE, { waitUntil: "domcontentloaded" });
 await page.waitForFunction(
   () => window.__shibook && window.__shibook.canvas.getObjects().length >= 7,
   null, { timeout: 15000, polling: 250 }
@@ -72,6 +79,143 @@ const photos = await page.evaluate(() =>
 check("click thumbnail adds photos to slots", photos >= 2, `${photos} photo objects`);
 
 await page.screenshot({ path: `${OUT}/02-photos-filled.png` });
+
+// 2.5 槽内照片拖动 = 平移裁切窗（框不动、内容跟手）；裁切偏移落存档
+{
+  const slotPhoto = () =>
+    window.__shibook.canvas.getObjects().find((o) => o.kind === "photo" && (o.slotIndex ?? -1) >= 0);
+  const snap = () =>
+    page.evaluate(() => {
+      const p = window.__shibook.canvas.getObjects().find((o) => o.kind === "photo" && (o.slotIndex ?? -1) >= 0);
+      return { left: p.left, top: p.top, angle: p.angle, cropX: p.cropX, cropY: p.cropY };
+    });
+  const before = await snap();
+  const cb = await page.locator(".canvas-container").boundingBox();
+  const center = await page.evaluate(() => {
+    const p = window.__shibook.canvas.getObjects().find((o) => o.kind === "photo" && (o.slotIndex ?? -1) >= 0);
+    return { x: p.left + (p.width * p.scaleX) / 2, y: p.top + (p.height * p.scaleY) / 2 };
+  });
+  const px = { x: cb.x + (center.x / 874) * cb.width, y: cb.y + (center.y / 1240) * cb.height };
+  await page.mouse.move(px.x, px.y);
+  await page.mouse.down();
+  await page.mouse.move(px.x + 70, px.y + 45, { steps: 10 });
+  await page.mouse.up();
+  const after = await snap();
+  const dCrop = Math.abs(after.cropX - before.cropX) + Math.abs(after.cropY - before.cropY);
+  check(
+    "slot photo drag pans crop, frame stays put",
+    dCrop > 0.5 && after.left === before.left && after.top === before.top,
+    `cropΔ(${(after.cropX - before.cropX).toFixed(1)},${(after.cropY - before.cropY).toFixed(1)}) posΔ(${(after.left - before.left).toFixed(1)},${(after.top - before.top).toFixed(1)})`
+  );
+  await page.waitForTimeout(900); // 存档 debounce 600ms + 余量
+  const saved = await page.evaluate(() => {
+    const objs = JSON.parse(localStorage.getItem("shibook:page:0") ?? "{}").objects ?? [];
+    const p = objs.find((o) => o.kind === "photo" && (o.slotIndex ?? -1) >= 0);
+    return { cropX: p?.cropX, cropY: p?.cropY };
+  });
+  check(
+    "panned crop persists to page archive",
+    saved.cropX === after.cropX && saved.cropY === after.cropY,
+    `saved(${saved.cropX},${saved.cropY})`
+  );
+  // ⌘Z 撤销：裁切回到居中（object:modified → 历史栈 → loadFromJSON 恢复 cropX/cropY）
+  await page.evaluate(() => window.__shibook.undo());
+  await page.waitForFunction(
+    (x) => {
+      const p = window.__shibook.canvas.getObjects().find((o) => o.kind === "photo" && (o.slotIndex ?? -1) >= 0);
+      return !!p && Math.abs(p.cropX - x) < 0.5;
+    },
+    before.cropX, { timeout: 8000, polling: 250 }
+  );
+  check("undo restores centered crop", true, `cropX back to ${before.cropX}`);
+}
+
+// 2.6 ⌘/Ctrl + 拖动 = 移动整张照片（裁切保持）；普通拖动 = 调裁切（框不动，见 2.5）
+{
+  const before = await page.evaluate(() => {
+    const p = window.__shibook.canvas.getObjects().find((o) => o.kind === "photo" && (o.slotIndex ?? -1) >= 0);
+    return { left: p.left, top: p.top, cropX: p.cropX };
+  });
+  const cb = await page.locator(".canvas-container").boundingBox();
+  const center = await page.evaluate(() => {
+    const p = window.__shibook.canvas.getObjects().find((o) => o.kind === "photo" && (o.slotIndex ?? -1) >= 0);
+    return { x: p.left + (p.width * p.scaleX) / 2, y: p.top + (p.height * p.scaleY) / 2 };
+  });
+  const px = { x: cb.x + (center.x / 874) * cb.width, y: cb.y + (center.y / 1240) * cb.height };
+  await page.keyboard.down("Meta");
+  await page.mouse.move(px.x, px.y);
+  await page.mouse.down();
+  await page.mouse.move(px.x - 50, px.y - 30, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up("Meta");
+  const after = await page.evaluate(() => {
+    const p = window.__shibook.canvas.getObjects().find((o) => o.kind === "photo" && (o.slotIndex ?? -1) >= 0);
+    return { left: p.left, top: p.top, cropX: p.cropX };
+  });
+  check(
+    "⌘ drag moves the whole photo, crop untouched",
+    Math.abs(after.left - before.left) > 20 && Math.abs(after.top - before.top) > 10 &&
+      Math.abs(after.cropX - before.cropX) < 0.5,
+    `posΔ(${(after.left - before.left).toFixed(0)},${(after.top - before.top).toFixed(0)}) cropΔ${(after.cropX - before.cropX).toFixed(1)}`
+  );
+  // 选中槽内照片 → 右栏「选中对象」下方常驻操作提示；取消选中即隐藏
+  const hintVisible = await page.evaluate(() => {
+    const el = document.getElementById("sel-hint");
+    return !el.hidden && el.textContent.length > 10;
+  });
+  check("selection hint shown for slot photo", hintVisible);
+  await page.evaluate(() => window.__shibook.undo()); // 移动完还原，别污染后续坐标断言
+  await page.waitForFunction(
+    (x) => {
+      const p = window.__shibook.canvas.getObjects().find((o) => o.kind === "photo" && (o.slotIndex ?? -1) >= 0);
+      return !!p && Math.abs(p.left - x) < 0.5;
+    },
+    before.left, { timeout: 8000, polling: 250 }
+  );
+  const hintHidden = await page.evaluate(() => document.getElementById("sel-hint").hidden);
+  check("selection hint hidden after deselect", hintHidden);
+}
+
+// 2.7 双击槽内照片 = 弹文件框换图（换图落位走 handleFiles；此处验证入口弹框）
+{
+  await page.evaluate(() => {
+    const fi = document.getElementById("file-input");
+    window.__fiClicks = 0;
+    fi.click = () => { window.__fiClicks++; };
+  });
+  const cb = await page.locator(".canvas-container").boundingBox();
+  const center = await page.evaluate(() => {
+    const p = window.__shibook.canvas.getObjects().find((o) => o.kind === "photo" && (o.slotIndex ?? -1) >= 0);
+    return { x: p.left + (p.width * p.scaleX) / 2, y: p.top + (p.height * p.scaleY) / 2 };
+  });
+  const px = { x: cb.x + (center.x / 874) * cb.width, y: cb.y + (center.y / 1240) * cb.height };
+  await page.mouse.dblclick(px.x, px.y);
+  const clicks = await page.evaluate(() => window.__fiClicks);
+  check("double-click slot photo opens file picker (swap)", clicks === 1, `fileInput.click ×${clicks}`);
+  // 真换图：选新文件 → 旧图移除、新图顶替同槽（photo 数不变、photoId 变），undo 还原
+  const before = await page.evaluate(() => {
+    const p = window.__shibook.canvas.getObjects().find((o) => o.kind === "photo" && (o.slotIndex ?? -1) >= 0);
+    return { id: p.photoId };
+  });
+  await page.setInputFiles("#file-input", "/tmp/shibook-test-imgs/photo-b.jpg");
+  await page.waitForFunction(
+    (oldId) => {
+      const ps = window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo" && (o.slotIndex ?? -1) >= 0);
+      return ps.length === 1 && ps[0].photoId !== oldId;
+    },
+    before.id, { timeout: 8000, polling: 250 }
+  );
+  await page.evaluate(() => window.__shibook.undo());
+  await page.waitForFunction(
+    (oldId) => {
+      const ps = window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo" && (o.slotIndex ?? -1) >= 0);
+      return ps.length === 1 && ps[0].photoId === oldId;
+    },
+    before.id, { timeout: 8000, polling: 250 }
+  );
+  await page.mouse.click(cb.x + 20, cb.y + 20); // 点空白清 pendingSlot 残留
+  await page.evaluate(() => delete document.getElementById("file-input").click); // 还原原生 click，别污染后续用例
+}
 
 // 3. 贴纸添加
 await page.click("#sticker-grid button:nth-child(1)");
@@ -144,6 +288,61 @@ const dropFilled = await page.evaluate(() => {
   return !!p && Math.abs(p.left - 190) < 30 && Math.abs(p.top - 510) < 30;
 });
 check("drop image file onto slot fills that slot", dropFilled);
+
+// 4.7 拖到无空槽处（已填槽上方）→ 第一张自由散放在松手点（此前静默进库不上页）
+const freeDrop = toScreen({ x: 405, y: 310 }); // 已填 slot 0 中心：slotAtPoint 过滤已用槽 → 自由放
+await page.evaluate(async ({ cx, cy }) => {
+  const cv = document.createElement("canvas");
+  cv.width = 800; cv.height = 600;
+  const g = cv.getContext("2d");
+  g.fillStyle = "#73a"; g.fillRect(0, 0, 800, 600);
+  const blob = await new Promise((r) => cv.toBlob(r, "image/jpeg"));
+  const dt = new DataTransfer();
+  dt.items.add(new File([blob], "free.jpg", { type: "image/jpeg" }));
+  const ev = new DragEvent("drop", { bubbles: true, cancelable: true, clientX: cx, clientY: cy });
+  Object.defineProperty(ev, "dataTransfer", { value: dt });
+  window.dispatchEvent(ev);
+}, { cx: freeDrop.x, cy: freeDrop.y });
+await page.waitForFunction(
+  () => window.__shibook.canvas.getObjects().some((o) => o.kind === "photo" && o.slotIndex === -1),
+  null, { timeout: 20000, polling: 250 }
+);
+const freePlaced = await page.evaluate(() => {
+  const p = window.__shibook.canvas.getObjects().find((o) => o.kind === "photo" && o.slotIndex === -1);
+  return !!p && Math.abs(p.left - 405) < 30 && Math.abs(p.top - 310) < 30;
+});
+check("drop onto no-slot area floats free at drop point", freePlaced);
+await page.evaluate(() => window.__shibook.undo()); // 还原，别污染后续模板切换断言
+await page.waitForFunction(
+  () => !window.__shibook.canvas.getObjects().some((o) => o.kind === "photo" && o.slotIndex === -1),
+  null, { timeout: 8000, polling: 250 }
+);
+
+// 4.8 拖库照片缩略图到已填槽上方 → 落在松手点（dragstart 带照片 id，与拖文件同语法）
+const libDragDrop = toScreen({ x: 405, y: 310 });
+const dragPhotoId = await page.evaluate(async ({ cx, cy }) => {
+  const libId = JSON.parse(localStorage.getItem("shibook:library"))[0].id;
+  const dt = new DataTransfer();
+  dt.setData("application/x-pageful-photo", libId);
+  const ev = new DragEvent("drop", { bubbles: true, cancelable: true, clientX: cx, clientY: cy });
+  Object.defineProperty(ev, "dataTransfer", { value: dt });
+  window.dispatchEvent(ev);
+  return libId;
+}, { cx: libDragDrop.x, cy: libDragDrop.y });
+await page.waitForFunction(
+  () => window.__shibook.canvas.getObjects().some((o) => o.kind === "photo" && o.slotIndex === -1),
+  null, { timeout: 20000, polling: 250 }
+);
+const dragPlaced = await page.evaluate((wantId) => {
+  const p = window.__shibook.canvas.getObjects().find((o) => o.kind === "photo" && o.slotIndex === -1);
+  return !!p && p.photoId === wantId && Math.abs(p.left - 405) < 30 && Math.abs(p.top - 310) < 30;
+}, dragPhotoId);
+check("library thumbnail drag floats free at drop point", dragPlaced);
+await page.evaluate(() => window.__shibook.undo());
+await page.waitForFunction(
+  () => !window.__shibook.canvas.getObjects().some((o) => o.kind === "photo" && o.slotIndex === -1),
+  null, { timeout: 8000, polling: 250 }
+);
 await page.screenshot({ path: `${OUT}/04-page2-dragdrop.png` });
 
 // 4.7 有内容时换模板弹确认；取消则不动
@@ -369,6 +568,49 @@ check(
   JSON.stringify(afterAuto)
 );
 
+// 5.61 auto 排布文字落位回归：caption/批注不出页界、不与照片相交
+// （timeline 槽距 60px，旧落位 28px 边距+34px 字号需 68px 装不下，caption 被下一张照片盖住）
+const layoutIssues = [];
+for (let i = 0; i < 4; i++) {
+  await page.evaluate((n) => window.__shibook.switchPage(n), i);
+  await page.waitForTimeout(500); // restoreState 异步恢复
+  layoutIssues.push(...await page.evaluate(() => {
+    const W = 874, H = 1240;
+    const c = window.__shibook.canvas;
+    const grow = (o, extra) => {
+      // 精确旋转 AABB：宽文字用 sin(θ)·max(w,h)/2 近似会高估竖向伸展 2 倍，
+      // 把倾斜照片角尖与 caption 的正常擦边误判成重叠（随机倾角下间歇性挂）
+      const w = o.width * o.scaleX, h = o.height * o.scaleY;
+      const cx = o.originX === "center" ? o.left : o.left + w / 2;
+      const cy = o.originY === "center" ? o.top : o.top + h / 2;
+      const rad = ((o.angle ?? 0) * Math.PI) / 180;
+      const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+      const W = w * c + h * s, H = w * s + h * c;
+      return { x1: cx - W / 2 - extra, y1: cy - H / 2 - extra, x2: cx + W / 2 + extra, y2: cy + H / 2 + extra };
+    };
+    const photos = c.getObjects().filter((o) => o.kind === "photo").map((o) => grow(o, 0));
+    const issues = [];
+    for (const o of c.getObjects().filter((x) => x.isType?.("i-text") && (x.kind === "text" || x.kind === "slot-note"))) {
+      const t = grow(o, 2); // 文字带 ±2° 随机倾角，容差 2px
+      const label = (o.text ?? "").slice(0, 8);
+      if (t.x1 < 0 || t.y1 < 0 || t.x2 > W || t.y2 > H) issues.push(`oob:"${label}"`);
+      for (const p of photos) {
+        const ox = Math.min(t.x2, p.x2) - Math.max(t.x1, p.x1);
+        const oy = Math.min(t.y2, p.y2) - Math.max(t.y1, p.y1);
+        if (ox > 4 && oy > 4) issues.push(`overlap:"${label}" ${Math.round(ox)}x${Math.round(oy)}`);
+      }
+    }
+    return issues;
+  }));
+}
+await page.evaluate(() => window.__shibook.switchPage(0));
+await page.waitForTimeout(500);
+check(
+  "auto layout texts stay in bounds, no photo overlap (4 pages)",
+  layoutIssues.length === 0,
+  layoutIssues.slice(0, 5).join(" | ") || "all clean"
+);
+
 // 6. 整本导出 PDF：弹页面选择 → 默认勾选有内容页 → 生成
 await page.click("#btn-export");
 await page.waitForFunction(
@@ -389,8 +631,8 @@ await download.saveAs(`${OUT}/exported-book.pdf`);
 const restored = await page.evaluate(() => window.__shibook.canvas.getObjects().length >= 5);
 check("canvas restored to current page after export", restored);
 
-// 7. 语言切换 ?lang=zh
-await page.goto(`${BASE}/?lang=zh`, { waitUntil: "networkidle" });
+// 7. 语言切换 ?lang=zh——不等 networkidle：字体 CDN 抖动时连接悬挂重试会让它永不安静（应用本身不依赖）
+await page.goto(`${BASE}/?lang=zh`, { waitUntil: "domcontentloaded" });
 await page.waitForFunction(
   () => window.__shibook && window.__shibook.canvas.getObjects().length >= 7,
   null, { timeout: 15000, polling: 250 }
@@ -403,6 +645,10 @@ await browser.close();
 console.log("\n=== SMOKE RESULTS ===");
 for (const r of results) {
   console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}${r.detail ? `  [${r.detail}]` : ""}`);
+}
+if (warnings.length) {
+  console.log("\n=== BROWSER WARNINGS (non-fatal) ===");
+  warnings.forEach((e) => console.log(e));
 }
 if (errors.length) {
   console.log("\n=== BROWSER ERRORS ===");
