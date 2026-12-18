@@ -316,7 +316,7 @@ export async function addPhotoObject(canvas, src, photoId, slotOverride = null) 
   const img = await fabric.FabricImage.fromURL(src);
   const slot = slotOverride ?? nextEmptySlotIndex(canvas);
 
-  if (slot) {
+  if (slot && !slot.freeAt) {
     // cover-crop 填槽：cropX/Y 裁左上，右下裁走 width/height（裁切窗口尺寸）——
     // fabric v6 只认 cropX/cropY（IMAGE_PROPS），cropX2/Y2 是无效属性
     const w = slot.width ?? slot.getScaledWidth();
@@ -341,51 +341,58 @@ export async function addPhotoObject(canvas, src, photoId, slotOverride = null) 
     canvas.remove(...trash);
     img.set({ kind: "photo", photoId, slotIndex: slot.slotIndex });
   } else {
-    // 无空槽：拍立得式散放，网格候选点避让已有照片/槽位
+    // 无空槽：拍立得式散放，网格候选点避让已有照片/槽位；
+    // 拖放到空位（slotOverride.freeAt）时落在松手点——拖放语义就是放哪算哪
     const s = Math.min(420 / img.width, 420 / img.height);
     const w = img.width * s;
     const h = img.height * s;
-    const spots = [
-      [0.62, 0.3], [0.3, 0.62], [0.72, 0.62], [0.25, 0.28], [0.55, 0.85],
-    ];
-    const rects = canvas
-      .getObjects()
-      .filter((o) => o.kind === "photo" || o.kind === "slot" || o.kind === "card")
-      .map((o) => {
-        const ow = (o.width ?? 0) * (o.scaleX ?? 1);
-        const oh = (o.height ?? 0) * (o.scaleY ?? 1);
-        const oc = o.originX === "center";
-        return {
-          cx: oc ? o.left : o.left + ow / 2,
-          cy: (o.originY === "center" ? o.top : o.top + oh / 2),
-          w: ow, h: oh,
-        };
-      });
     let px = PAGE_W / 2;
     let py = PAGE_H / 2;
-    let found = false;
-    for (const [fx, fy] of spots) {
-      const cx = PAGE_W * fx;
-      const cy = PAGE_H * fy;
-      const clash = rects.some(
-        (r) =>
-          Math.abs(cx - r.cx) < (w + r.w) / 2 + 36 &&
-          Math.abs(cy - r.cy) < (h + r.h) / 2 + 36
-      );
-      if (!clash) { px = cx; py = cy; found = true; break; }
-    }
-    if (!found) {
-      // 全部撞车：贴着最后一张「照片」右下角外 18% 拍立得叠放——
-      // 不能贴卡（rects 含 card），贴完会叠回另一张卡上；无照片时放页中心（可拖走）
-      const photos = canvas.getObjects().filter((o) => o.kind === "photo");
-      const last = photos[photos.length - 1];
-      if (last) {
-        const lw = (last.width ?? 0) * (last.scaleX ?? 1);
-        const lh = (last.height ?? 0) * (last.scaleY ?? 1);
-        const lcx = last.originX === "center" ? last.left : last.left + lw / 2;
-        const lcy = last.originY === "center" ? last.top : last.top + lh / 2;
-        px = Math.min(PAGE_W - w / 2 - 20, lcx + lw / 2 + w * 0.18);
-        py = Math.min(PAGE_H - h / 2 - 20, lcy + lh / 2 + h * 0.18);
+    if (slot?.freeAt) {
+      // 中心对齐松手点，钳制不越页缘
+      px = Math.min(Math.max(slot.freeAt.x, w / 2 + 16), PAGE_W - w / 2 - 16);
+      py = Math.min(Math.max(slot.freeAt.y, h / 2 + 16), PAGE_H - h / 2 - 16);
+    } else {
+      const spots = [
+        [0.62, 0.3], [0.3, 0.62], [0.72, 0.62], [0.25, 0.28], [0.55, 0.85],
+      ];
+      const rects = canvas
+        .getObjects()
+        .filter((o) => o.kind === "photo" || o.kind === "slot" || o.kind === "card")
+        .map((o) => {
+          const ow = (o.width ?? 0) * (o.scaleX ?? 1);
+          const oh = (o.height ?? 0) * (o.scaleY ?? 1);
+          const oc = o.originX === "center";
+          return {
+            cx: oc ? o.left : o.left + ow / 2,
+            cy: (o.originY === "center" ? o.top : o.top + oh / 2),
+            w: ow, h: oh,
+          };
+        });
+      let found = false;
+      for (const [fx, fy] of spots) {
+        const cx = PAGE_W * fx;
+        const cy = PAGE_H * fy;
+        const clash = rects.some(
+          (r) =>
+            Math.abs(cx - r.cx) < (w + r.w) / 2 + 36 &&
+            Math.abs(cy - r.cy) < (h + r.h) / 2 + 36
+        );
+        if (!clash) { px = cx; py = cy; found = true; break; }
+      }
+      if (!found) {
+        // 全部撞车：贴着最后一张「照片」右下角外 18% 拍立得叠放——
+        // 不能贴卡（rects 含 card），贴完会叠回另一张卡上；无照片时放页中心（可拖走）
+        const photos = canvas.getObjects().filter((o) => o.kind === "photo");
+        const last = photos[photos.length - 1];
+        if (last) {
+          const lw = (last.width ?? 0) * (last.scaleX ?? 1);
+          const lh = (last.height ?? 0) * (last.scaleY ?? 1);
+          const lcx = last.originX === "center" ? last.left : last.left + lw / 2;
+          const lcy = last.originY === "center" ? last.top : last.top + lh / 2;
+          px = Math.min(PAGE_W - w / 2 - 20, lcx + lw / 2 + w * 0.18);
+          py = Math.min(PAGE_H - h / 2 - 20, lcy + lh / 2 + h * 0.18);
+        }
       }
     }
     img.set({

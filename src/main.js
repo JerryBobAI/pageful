@@ -117,7 +117,12 @@ const I18N = {
     photoDel: "Remove from library",
     photoDeleted: "Removed from library — photos already placed stay on your pages",
     photoHint: "Photos auto-fill the dashed slots. Click a thumbnail to add more.",
-    toastPickFromLib: "Slot waiting — click a photo in the library to fill it",
+    selHintPending: "Click a photo in the left library to fill the highlighted slot · or double-click the slot to import one from your files",
+    selHintDrag: "Drop to place — it fills the empty slot under the cursor, or floats free on the page",
+    selHintLib: "Click a photo to place it at the page center, or drag it anywhere · click a slot first, then a photo, to fill that slot",
+    selHintText: "Double-click to edit the text",
+    selHintTabs: "Drag tabs to reorder pages",
+    selHintCrop: "Drag to adjust the crop · hold {mod} and drag to move the photo · double-click to swap it",
     btnTitle: "Big title", btnNote: "Hand note", btnDate: "Date badge",
     btnQuote: "Quote", btnHighlight: "Highlight", btnCheck: "Checklist",
     btnUp: "Up", btnDown: "Down", btnDel: "Delete", btnFront: "Front", btnBack: "Back",
@@ -170,7 +175,12 @@ const I18N = {
     photoAdd: "上传照片",
     photoDel: "从照片库移除",
     photoDeleted: "已从照片库移除 — 页面上已放置的照片不受影响",
-    toastPickFromLib: "槽位已选中 — 在左侧照片库点一张填入",
+    selHintPending: "点左侧照片库里的图片填入高亮框；双击空槽也可从外面导一张图",
+    selHintDrag: "松手放置：落点下有空槽就入槽，没有就自由摆放",
+    selHintLib: "点击照片落到画布中央，或直接拖到想要的空位；想填进某个空槽，先点槽再点图",
+    selHintText: "双击文字可编辑内容",
+    selHintTabs: "拖动页签可调整页序",
+    selHintCrop: "拖动可调整框内显示的区域；按住 {mod} 拖动可移动整张照片；双击可换一张图",
     photoHint: "照片会自动填入虚线空位；点缩略图可继续添加。",
     btnTitle: "大标题", btnNote: "手写批注", btnDate: "日期角标",
     btnQuote: "引用体", btnHighlight: "荧光划重点", btnCheck: "清单项",
@@ -277,6 +287,7 @@ function applyI18n() {
     el.textContent = i18nMap[el.dataset.i18n] ?? el.textContent;
   });
   updateInkBtn(); // 选中态按钮文案随语言刷新
+  refreshHint(); // 提示文案随语言刷新
 }
 
 // ── 画布与页面状态 ────────────────────────────────────────
@@ -525,7 +536,7 @@ canvas.on("object:removed", () => { pushHistory(); scheduleSave(); });
 
 async function switchPage(i, { force = false, save = true, silent = false } = {}) {
   if (i === current && !force) return;
-  pendingSlot = null; // 待填槽属于旧页（槽对象将随画布重建作废），残留会让库图点选填错页
+  setPendingSlot(null); // 待填槽属于旧页（槽对象将随画布重建作废），残留会让库图点选填错页
   clearSlotPulse();
   await settleAnims(); // 动画收尾的入栈/存档必须落在源页：current 还没改，先等它跑完
   // save:false：addPage/removePage 场景画布内容不属于目标页（新建=空白、删除=待删页），不能存进目标键
@@ -773,13 +784,19 @@ function renderLibrary() {
     const img = document.createElement("img");
     img.src = item.thumb;
     img.title = "add to page";
+    // 拖库缩略图上画布：dragstart 带照片 id，drop 时有槽入槽/无槽落松手点（与拖文件同语法）
+    img.draggable = true;
+    img.ondragstart = (e) => {
+      e.dataTransfer.setData("application/x-pageful-photo", item.id);
+      e.dataTransfer.effectAllowed = "copy";
+    };
     img.onclick = async () => {
       const [mid] = await getPhotoMids([item.id]);
       if (!mid) return;
       // 有待填空槽（点了槽但库里已有照片的场景）：填进槽，而不是落到画布中心
       if (pendingSlot) {
         const slot = pendingSlot;
-        pendingSlot = null;
+        setPendingSlot(null);
         clearSlotPulse();
         playSfx("drop"); // 照片落纸
         animatePlace(await addPhotoObject(canvas, mid.mid, item.id, slot));
@@ -810,16 +827,21 @@ function renderLibrary() {
   add.className = "photo-add";
   add.textContent = "＋";
   add.title = t("photoAdd");
-  add.onclick = () => { pendingSlot = null; fileInput.click(); };
+  add.onclick = () => { setPendingSlot(null); fileInput.click(); };
   box.appendChild(add);
 }
 
 const fileInput = document.getElementById("file-input");
 // 点槽位/拖放入槽时记住目标槽；工具栏按钮上传则为 null（按 slotIndex 顺序）
 let pendingSlot = null;
+// 统一赋值口：待填槽任何变化都同步底部栏提示（refreshHint 按优先级重算）
+function setPendingSlot(v) {
+  pendingSlot = v;
+  refreshHint();
+}
 
-// 上传只进照片库；仅当用户明确点了某张画布（空槽/拖放入画布）时才自动入槽
-async function handleFiles(files, { autoAdd = false } = {}) {
+// 上传只进照片库；仅当用户明确点了某张画布（空槽/拖放入画布）时才自动入槽或落松手点
+async function handleFiles(files, { autoAdd = false, at = null } = {}) {
   for (const f of files) {
     if (!f.type?.startsWith("image/")) continue;
     try {
@@ -829,15 +851,27 @@ async function handleFiles(files, { autoAdd = false } = {}) {
       if (autoAdd && pendingSlot) {
         const slot = pendingSlot;
         const [mid] = await getPhotoMids([id]);
-        playSfx("drop"); // 照片落纸
+        // 双击换图：目标槽已有照片先移除（新图顶替，旧图仍在库里）
+        const old = canvas.getObjects().find((p) => p.kind === "photo" && p.slotIndex === slot.slotIndex);
+        if (old) {
+          playSfx("tear"); // 旧图揭走
+          canvas.remove(old);
+        }
+        playSfx("drop"); // 新图落纸
         animatePlace(await addPhotoObject(canvas, mid.mid, id, slot));
-        pendingSlot = null;
+        setPendingSlot(null);
+      } else if (autoAdd && at) {
+        // 拖放到无槽处：第一张落在松手点（自由摆放），其余照旧只进库
+        const [mid] = await getPhotoMids([id]);
+        playSfx("drop"); // 照片落纸
+        animatePlace(await addPhotoObject(canvas, mid.mid, id, { freeAt: at }));
+        at = null;
       }
     } catch (e) {
       console.error("photo failed", e);
     }
   }
-  pendingSlot = null; // 上传流程结束：无论选没选都清待填槽（cancel 不触发事件时的兜底）
+  setPendingSlot(null); // 上传流程结束：无论选没选都清待填槽（cancel 不触发事件时的兜底）
   saveLibrary(library);
   renderLibrary();
 }
@@ -848,7 +882,7 @@ fileInput.onchange = async () => {
   fileInput.value = "";
 };
 fileInput.addEventListener("cancel", () => {
-  pendingSlot = null;
+  setPendingSlot(null);
   clearSlotPulse(); // 取消选择：槽退出待填高亮
 });
 
@@ -857,7 +891,8 @@ fileInput.addEventListener("cancel", () => {
 canvas.on("mouse:down", (e) => {
   const o = e.target;
   if (!o || (o.kind !== "slot" && o.kind !== "slot-hint")) {
-    clearSlotPulse(); // 点到别处：取消待填态
+    clearSlotPulse(); // 点到别处：取消待填态——高亮和 pendingSlot 一起清，
+    setPendingSlot(null); // 残留会让下次工具栏上传误判 autoAdd 直接入槽
     return;
   }
   const slot =
@@ -869,13 +904,27 @@ canvas.on("mouse:down", (e) => {
     fileInput.click(); // 二次点击：直接选文件（pendingSlot 保持，选择后照常入槽）
     return;
   }
-  pendingSlot = slot;
+  setPendingSlot(slot); // 底部栏常驻提示接替一次性 toast
   if (library.length === 0) {
     fileInput.click(); // 库空：没有可填的图，直接选文件
   } else {
     pulseSlot(slot);
-    toast(t("toastPickFromLib"));
   }
+});
+
+// 双击槽内照片 = 弹文件框换图：新图顶替本槽（旧图仍在照片库不丢）。与双击文字改内容
+// 同语义——双击 = 编辑对象的内容；也和空槽「二次点击直达弹框」对齐：单击选中/待填，双击导图
+canvas.on("mouse:dblclick", (e) => {
+  const o = e.target;
+  if (!isSlotPhoto(o)) return;
+  // 槽对象在照片入槽时已被移除，用照片几何伪造槽描述符（addPhotoObject 只读这几个字段）
+  setPendingSlot({
+    left: o.left, top: o.top, angle: o.angle || 0,
+    width: (o.width ?? 0) * (o.scaleX ?? 1),
+    height: (o.height ?? 0) * (o.scaleY ?? 1),
+    slotIndex: o.slotIndex,
+  });
+  fileInput.click();
 });
 
 // 待填槽脉动高亮：红棕加粗密集虚线，区别于默认的米棕虚线
@@ -1001,23 +1050,41 @@ window.addEventListener("dragenter", (e) => {
   e.preventDefault();
   dragDepth++;
   stageEl?.classList.add("dragging");
+  refreshHint(); // 拖文件悬停：底部提示讲清松手后的结果（有槽入槽/无槽散放）
 });
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("dragleave", () => {
   if (--dragDepth <= 0) {
     dragDepth = 0;
     stageEl?.classList.remove("dragging");
+    refreshHint();
   }
 });
 window.addEventListener("drop", async (e) => {
   e.preventDefault();
   dragDepth = 0;
   stageEl?.classList.remove("dragging");
+  refreshHint();
   const files = [...(e.dataTransfer?.files ?? [])];
+  // 松手点换算画布坐标（同 slotAtPoint）：有槽入槽、无槽把第一张落在松手点
+  const rect = canvas.upperCanvasEl.getBoundingClientRect();
+  const at = {
+    x: ((e.clientX - rect.left) / rect.width) * canvas.width,
+    y: ((e.clientY - rect.top) / rect.height) * canvas.height,
+  };
+  const slot = slotAtPoint(e.clientX, e.clientY);
+  // 拖的是库照片缩略图（dragstart 带照片 id）：有槽入槽、无槽落松手点
+  const libId = e.dataTransfer?.getData("application/x-pageful-photo");
+  if (libId && !files.length) {
+    const [mid] = await getPhotoMids([libId]);
+    if (!mid) return;
+    playSfx("drop"); // 照片落纸
+    animatePlace(await addPhotoObject(canvas, mid.mid, libId, slot ?? { freeAt: at }));
+    return;
+  }
   if (!files.some((f) => f.type?.startsWith("image/"))) return;
-  pendingSlot = slotAtPoint(e.clientX, e.clientY);
-  // 拖入画布意图明确：有槽入槽、无槽自由放置
-  await handleFiles(files, { autoAdd: true });
+  setPendingSlot(slot);
+  await handleFiles(files, { autoAdd: true, at });
 });
 
 function nextEmptySlot(c) {
@@ -1180,6 +1247,33 @@ function updateInkBtn() {
   if (isText) btn.textContent = ao.fill === INK_LIGHT ? t("btnInkDark") : t("btnInkLight");
 }
 
+// 底部状态栏中间的常驻操作提示（2026-12-19 用户裁决：别靠 toast/手势，状态相关提示统一放这）。
+// 优先级：拖文件悬停 > 待填槽 > 照片库 hover > 选中对象（槽内照片=调裁切/移动/换图；文字=双击编辑）
+// > 页签 hover（拖动重排），无则隐藏
+let tabsHovered = false;
+let libHovered = false;
+function refreshHint() {
+  const el = document.getElementById("sel-hint");
+  const ao = getActive();
+  const key = dragDepth > 0 ? "selHintDrag"
+    : pendingSlot ? "selHintPending"
+    : libHovered ? "selHintLib"
+    : isSlotPhoto(ao) ? "selHintCrop"
+    : ao?.isType?.("i-text") ? "selHintText"
+    : tabsHovered ? "selHintTabs"
+    : null;
+  el.hidden = !key;
+  if (key) el.textContent = t(key).replace("{mod}", isMac ? "⌘" : "Ctrl");
+}
+// 页签拖动重排不看提示发现不了——hover 页签栏时给出；更明确的状态提示优先级更高
+const tabsBar = document.getElementById("tabs");
+tabsBar.addEventListener("mouseenter", () => { tabsHovered = true; refreshHint(); });
+tabsBar.addEventListener("mouseleave", () => { tabsHovered = false; refreshHint(); });
+// 库照片点击行为随有无待填槽而变（落画布中央 / 填槽），hover 时讲清两种玩法
+const libBar = document.getElementById("photo-lib");
+libBar.addEventListener("mouseenter", () => { libHovered = true; refreshHint(); });
+libBar.addEventListener("mouseleave", () => { libHovered = false; refreshHint(); });
+
 document.getElementById("btn-ink").onclick = () => {
   const ao = getActive();
   if (!ao?.isType?.("i-text")) return;
@@ -1191,7 +1285,11 @@ document.getElementById("btn-ink").onclick = () => {
 canvas.on("selection:created", updateInkBtn);
 canvas.on("selection:updated", updateInkBtn);
 canvas.on("selection:cleared", updateInkBtn);
-canvas.on("text:editing:entered", () => playSfx("scribble")); // 提笔续写：双击文字进编辑态
+canvas.on("selection:created", refreshHint);
+canvas.on("selection:updated", refreshHint);
+canvas.on("selection:cleared", refreshHint);
+canvas.on("text:editing:entered", () => { playSfx("scribble"); refreshHint(); }); // 提笔续写：双击文字进编辑态（编辑中提示收起）
+canvas.on("text:editing:exited", refreshHint); // 退出编辑恢复提示
 // 打字：内容每变化播一个短笔划（截沙沙前 250ms、音量压低；60ms 去重让连打带节奏不重叠成一团）
 canvas.on("text:changed", () => playSfx("scribble", { volume: 0.15, duration: 0.25 }));
 
