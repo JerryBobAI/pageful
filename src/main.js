@@ -907,6 +907,64 @@ canvas.on("mouse:up", () => {
   }
 });
 
+// ── 槽内照片拖动 = 图片在框下滑动调裁切（拨底片：框不动、内容跟手）──
+// ⌘/Ctrl 按住拖动 = 移动整张照片（fabric 原生拖动，不进拦截）——修饰键是移动的唯一入口。
+// fabric 多选键是 shiftKey（centeredKey 是 altKey），⌘/Ctrl 与两者都不冲突。
+// fabric drag 每帧从按下点绝对定位（drag.mjs: newLeft = x - offsetX），拦下位移反推
+// 成裁切偏移后把框钉回原位即可，不会漂移；散放照片（slotIndex -1）照旧挪位置。
+// 裁切变化的历史/存档由 object:modified 免费接走，slide 音效由下方 object:moving 复用。
+let panState = null;
+const isSlotPhoto = (o) => o?.kind === "photo" && (o.slotIndex ?? -1) >= 0;
+const isMac = /Mac/i.test(navigator.platform ?? "");
+const MOD_KEY = isMac ? "Meta" : "Control";
+canvas.on("mouse:down", (e) => {
+  const o = e.target;
+  if (!isSlotPhoto(o)) return;
+  if (isMac ? e.e?.metaKey : e.e?.ctrlKey) return; // ⌘/Ctrl 拖动：移动整张（存档走 object:modified 既有接线）
+  panState = { obj: o, left0: o.left, top0: o.top, cropX0: o.cropX, cropY0: o.cropY };
+});
+canvas.on("selection:created", (e) => {
+  if (!isSlotPhoto(e.target)) return;
+  e.target.set({ hoverCursor: "grab", moveCursor: "grabbing" });
+  // 操作提示走底部状态栏常驻文字（refreshHint），toast 一次性提示已按用户裁决撤掉
+});
+canvas.on("object:moving", (e) => {
+  if (!panState || e.target !== panState.obj) return;
+  const o = e.target;
+  const dx = o.left - panState.left0; // fabric 的本帧绝对定位 = 距按下点的总位移
+  const dy = o.top - panState.top0;
+  o.set({ left: panState.left0, top: panState.top0 }); // 框钉回原位
+  // 屏幕位移 → 图片源坐标位移：倾斜角 θ 旋转补偿（obj = R(-θ)·screen）+ 均匀缩放；
+  // 取反叠加即「图跟手」——手往右拖，图片往右移，露出左边内容。钳制不拖出空白。
+  const rad = ((o.angle ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(rad), sin = Math.sin(rad);
+  const s = o.scaleX || 1;
+  const el = o.getElement();
+  const natW = el.naturalWidth || el.width, natH = el.naturalHeight || el.height;
+  const ix = (dx * cos + dy * sin) / s;
+  const iy = (-dx * sin + dy * cos) / s;
+  o.set({
+    cropX: Math.min(Math.max(panState.cropX0 - ix, 0), Math.max(0, natW - o.width)),
+    cropY: Math.min(Math.max(panState.cropY0 - iy, 0), Math.max(0, natH - o.height)),
+  });
+});
+canvas.on("mouse:up", () => {
+  panState = null;
+});
+
+// ⌘/Ctrl 按住时光标切 move：「按住=移动整张」即时可见，不用试错；blur 兜底（按住修饰键切窗 keyup 会丢）
+function setSlotMoveCursor(on) {
+  const ao = canvas.getActiveObject();
+  if (isSlotPhoto(ao)) ao.set({ hoverCursor: on ? "move" : "grab" });
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === MOD_KEY) setSlotMoveCursor(true);
+});
+document.addEventListener("keyup", (e) => {
+  if (e.key === MOD_KEY) setSlotMoveCursor(false);
+});
+window.addEventListener("blur", () => setSlotMoveCursor(false));
+
 // 悬停空槽给手型光标提示可点
 canvas.on("mouse:over", (e) => {
   if (e.target && (e.target.kind === "slot" || e.target.kind === "slot-hint")) {
