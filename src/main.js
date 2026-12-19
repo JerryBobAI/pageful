@@ -1203,6 +1203,19 @@ document.getElementById("btn-check").onclick = () => addText("check");
 });
 
 // 字体 swatch 两行（EN/中）：有选中文字改选中，无选中设为后续新增文字的默认组合
+// ensureTextFont：canvas 画字需要字体切片就绪。Google Fonts 中文手写体按 unicode-range
+// 按需切片，不带 text 的 fonts.load 只拿默认（latin）切片——画布上的中文字符不触发
+// DOM 字体加载链路，切片永远不来，canvas 就一直用 fallback 渲染（用户看到「改中文字体
+// 不生效」）。load 必须带上实际文本，且栈内 EN/ZH 两个 family 都要过一遍；load 完成后
+// 重绘，否则已画的 fallback 帧不会更新。
+async function ensureTextFont(text) {
+  if (!text) return;
+  const families = currentStack().replace(/cursive/, "").split(",").map((f) => f.trim()).filter(Boolean);
+  try {
+    await Promise.all(families.map((f) => document.fonts.load(`20px ${f}`, text)));
+    canvas.requestRenderAll();
+  } catch {}
+}
 function renderSwatchRow(rowId, fonts, activeKey, sample, names, onPick) {
   const row = document.getElementById(rowId);
   row.innerHTML = "";
@@ -1214,14 +1227,13 @@ function renderSwatchRow(rowId, fonts, activeKey, sample, names, onPick) {
     b.title = names[lang]?.[key] ?? key;
     b.onclick = async () => {
       playSfx("click", { volume: 0.18 });
-      // canvas 画字需要字体已就绪；Google Fonts 按需切片，先确保加载
-      await document.fonts.load(`20px ${family}`).catch(() => {});
       onPick(key);
       const ao = getActive();
       if (ao?.isType?.("i-text")) {
         ao.set({ fontFamily: currentStack() });
         canvas.requestRenderAll();
         scheduleSave();
+        await ensureTextFont(ao.text); // 中文字符切片就绪后再重绘一次
       }
       renderFontRows(); // 刷新两行的 active 态
     };
@@ -1291,7 +1303,11 @@ canvas.on("selection:cleared", refreshHint);
 canvas.on("text:editing:entered", () => { playSfx("scribble"); refreshHint(); }); // 提笔续写：双击文字进编辑态（编辑中提示收起）
 canvas.on("text:editing:exited", refreshHint); // 退出编辑恢复提示
 // 打字：内容每变化播一个短笔划（截沙沙前 250ms、音量压低；60ms 去重让连打带节奏不重叠成一团）
-canvas.on("text:changed", () => playSfx("scribble", { volume: 0.15, duration: 0.25 }));
+// 打字进画布的字符（尤其中文）不触发 DOM 字体加载——内容变化时惰性 ensure 切片，就绪后重绘
+canvas.on("text:changed", (e) => {
+  playSfx("scribble", { volume: 0.15, duration: 0.25 });
+  ensureTextFont(e.target?.text);
+});
 
 function renderPaperSwatches() {
   const grid = document.getElementById("bg-grid");
