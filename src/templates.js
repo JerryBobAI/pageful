@@ -402,16 +402,21 @@ export async function addPhotoObject(canvas, src, photoId, slotOverride = null) 
     img.set({ kind: "photo", photoId, slotIndex: slot.slotIndex });
   } else {
     // 无空槽：拍立得式散放，网格候选点避让已有照片/槽位；
-    // 拖放到空位（slotOverride.freeAt）时落在松手点——拖放语义就是放哪算哪
+    // 拖放到空位（slotOverride.freeAt）时落在松手点——拖放语义就是放哪算哪。
+    // 随机角度 ±4° 在此统一抽取：落点钳制与分离判定要用旋转补偿后的半尺寸
     const s = Math.min(420 / img.width, 420 / img.height);
     const w = img.width * s;
     const h = img.height * s;
+    const tiltDeg = (Math.random() - 0.5) * 8;
+    const rad = (Math.abs(tiltDeg) * Math.PI) / 180;
+    const hw = (w / 2) * Math.cos(rad) + (h / 2) * Math.sin(rad);
+    const hh = (h / 2) * Math.cos(rad) + (w / 2) * Math.sin(rad);
     let px = PAGE_W / 2;
     let py = PAGE_H / 2;
     if (slot?.freeAt) {
-      // 中心对齐松手点，钳制不越页缘
-      px = Math.min(Math.max(slot.freeAt.x, w / 2 + 16), PAGE_W - w / 2 - 16);
-      py = Math.min(Math.max(slot.freeAt.y, h / 2 + 16), PAGE_H - h / 2 - 16);
+      // 中心对齐松手点，钳制不越页缘（旋转包围盒半尺寸）
+      px = Math.min(Math.max(slot.freeAt.x, hw + 16), PAGE_W - hw - 16);
+      py = Math.min(Math.max(slot.freeAt.y, hh + 16), PAGE_H - hh - 16);
     } else {
       // 两层退化：全避让（干净空位）→ 只避照片（大槽页面上 420 照片横向必撞，
       // 允许压槽/文字——散放必发生在无空槽时，压不到废槽）；仍无解走拍立得叠放
@@ -444,21 +449,23 @@ export async function addPhotoObject(canvas, src, photoId, slotOverride = null) 
         // 即新照片中心必落在基准照片外——盖住基准中心会被顶层截获物理点击（smoke 2.7
         // 双击换图挂点实锤）；斜向两轴偏移同时缩水（40° 附近仍盖中心）故不用连续角度。
         // 叠一角（重叠 ~45-60%）拍立得美学仍在；页缘钳制后若仍盖中心（角落空间物理
-        // 不足）换下一方向，全盖取第一个
+        // 不足）换下一方向，全盖取第一个。
+        // 分离判定与钳制都用旋转补偿后的半尺寸 hw/hh（未旋转 AABB 在横向钳制场景
+        // 余量仅 1px，4° 后包围盒半宽 +10px 反超——smoke 2.5 拖动被截获实锤）
         const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
         const k = Math.max(w / (bw + w), h / (bh + h)) + 0.18;
         const cand = dirs.map(([dx, dy]) => ({
-          x: Math.min(Math.max(bx + dx * (bw / 2 + w / 2) * k, w / 2 + 16), PAGE_W - w / 2 - 16),
-          y: Math.min(Math.max(by + dy * (bh / 2 + h / 2) * k, h / 2 + 16), PAGE_H - h / 2 - 16),
+          x: Math.min(Math.max(bx + dx * (bw / 2 + w / 2) * k, hw + 16), PAGE_W - hw - 16),
+          y: Math.min(Math.max(by + dy * (bh / 2 + h / 2) * k, hh + 16), PAGE_H - hh - 16),
         }));
-        const pick = cand.find((c) => Math.abs(c.x - bx) >= w / 2 || Math.abs(c.y - by) >= h / 2) ?? cand[0];
+        const pick = cand.find((c) => Math.abs(c.x - bx) >= hw || Math.abs(c.y - by) >= hh) ?? cand[0];
         px = pick.x;
         py = pick.y;
       }
     }
     img.set({
       left: px, top: py,
-      angle: (Math.random() - 0.5) * 8,
+      angle: tiltDeg,
       scaleX: s, scaleY: s,
       originX: "center", originY: "center",
       shadow: new fabric.Shadow({ color: "rgba(0,0,0,0.2)", blur: 10, offsetX: 3, offsetY: 5 }),

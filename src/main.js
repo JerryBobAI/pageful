@@ -8,7 +8,7 @@ import { TEMPLATES, applyTemplate, addPhotoObject, findFreeSpot, slotPlaceholder
 import { exportPageImage, download } from "./exporter.js";
 import { jsPDF } from "jspdf";
 import { addPhotoFile, deletePhoto, getPhotoMids, loadLibrary, saveLibrary } from "./photostore.js";
-import { planPages, ruleCaption, ruleSticker } from "./autolayout.js";
+import { planPages, pickPagePlan, ruleCaption, ruleSticker } from "./autolayout.js";
 import { getAISettings, saveAISettings, aiAnnotate } from "./ai.js";
 import stickerSlapUrl from "./assets/sfx/sticker-slap.mp3";
 import photoDropUrl from "./assets/sfx/photo-drop.mp3";
@@ -2152,20 +2152,35 @@ async function runAutoLayout(range = "all") {
     }
   }
 
+  // 当前页档位决策输入：页上照片 photoIds + 模板槽数（空槽占位 + 已填槽照片，
+  // 照片入槽后占位被移除但 slotIndex 保留）；ownSrcs = photoId→图像源（库照片
+  // 可能已删——「删库不删页上副本」原则，重排复用页上对象自身的图像）
+  const pageStats = () => {
+    const ownObjs = canvas.getObjects().filter((o) => o.kind === "photo" && o.photoId);
+    return {
+      own: ownObjs.map((o) => o.photoId),
+      ownSrcs: new Map(ownObjs.map((o) => [o.photoId, o.getSrc?.() ?? o.src ?? ""])),
+      pageSlots: canvas.getObjects().filter((o) => o.kind === "slot").length
+        + ownObjs.filter((o) => (o.slotIndex ?? -1) >= 0).length,
+    };
+  };
+  const allIds = orderedPhotos().map((l) => l.id);
   const plan = range === "page"
-    ? (() => {
-        // 当前页模板槽数 = 空槽占位 + 已填槽照片（照片入槽后占位被移除但 slotIndex 保留）；
-        // 自动排布保持这个容量档位（4 格模板 3 张照片不被降级成 3 格），照片更多才升档
-        const ownObjs = canvas.getObjects().filter((o) => o.kind === "photo" && o.photoId);
-        const pageSlots = canvas.getObjects().filter((o) => o.kind === "slot").length
-          + ownObjs.filter((o) => (o.slotIndex ?? -1) >= 0).length;
-        return planPages(orderedPhotos().map((l) => l.id), pages.length, current,
-          ownObjs.map((o) => o.photoId), pageSlots);
-      })()
-    : planPages(orderedPhotos().map((l) => l.id), pages.length);
+    ? (() => { const s = pageStats(); return planPages(allIds, pages.length, current, s.own, s.pageSlots); })()
+    : planPages(allIds, pages.length);
   let captionSeq = 0;
-  for (const { page, tpl, photoIds } of plan) {
+  const ownSrcsAll = new Map(); // page → (photoId → 页上照片图像源，库删后重排兜底)
+  for (const step of plan) {
+    const { page } = step;
+    let { tpl, photoIds } = step;
     if (range === "all") await switchPage(page, { force: true });
+    const s = pageStats();
+    ownSrcsAll.set(page, s.ownSrcs);
+    if (range === "all" && s.own.length) {
+      // 整本模式进页后按实际重决策：BOOK_PLAN 轮换只是空页占位——有照片的页
+      // 档位跟页走（与单页同一公式），否则新页 3 张被轮换表硬排成 4 格（用户实测）
+      ({ tpl, photoIds } = pickPagePlan(allIds, s.own, s.pageSlots));
+    }
     suppressHistory = true;
     await applyTemplate(canvas, tpl, textures.cream);
     suppressHistory = false;
@@ -2175,8 +2190,10 @@ async function runAutoLayout(range = "all") {
     const placed = [];
     for (const id of photoIds) {
       const [mid] = await getPhotoMids([id]);
-      if (!mid) continue;
-      const img = await addPhotoObject(canvas, mid.mid, id);
+      // 库源被删时用页上旧照片自身的图像（重排不清掉页上可见照片）
+      const src = mid?.mid ?? ownSrcsAll.get(page)?.get(id);
+      if (!src) continue;
+      const img = await addPhotoObject(canvas, src, id);
       placed.push(img);
       const note = ai?.captions.get(id);
       addCaption(img, note?.caption || ruleCaption(captionSeq));

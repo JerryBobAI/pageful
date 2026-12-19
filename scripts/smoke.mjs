@@ -769,6 +769,14 @@ await page.waitForFunction(
   () => JSON.parse(localStorage.getItem("shibook:library") ?? "[]").length >= 4,
   null, { timeout: 20000, polling: 250 }
 );
+// 整本排布前的各页照片基线：新语义下有照片页档位跟页走（p_i >= 排布前该页照片数），
+// 空页走 BOOK_PLAN 轮换（>=1）
+const beforeP = await page.evaluate(() =>
+  [0, 1, 2, 3].map((p) =>
+    (JSON.parse(localStorage.getItem(`shibook:page:${p}`) ?? "{}").objects ?? [])
+      .filter((o) => o.kind === "photo").length
+  )
+);
 await page.click("#btn-auto");
 await page.waitForFunction(
   () => document.getElementById("modal-confirm").classList.contains("show"),
@@ -791,8 +799,9 @@ const autoState = await page.evaluate(() => {
   const photos = (k) => objs(k).filter((o) => o.kind === "photo").length;
   const text = (k) => objs(k).filter((o) => o.kind === "text").length;
   const sticker = (k) => objs(k).filter((o) => o.kind === "sticker").length;
-  // 4 张照片循环复用铺满 4 页：p0=1, p1=3, p2=3, p3=4
-  const notes = objs("shibook:page:1").filter((o) => o.kind === "slot-note");
+  // 有照片页档位跟页走 + 空页 BOOK_PLAN 轮换：slot-note 检查全页扫（任何模板的
+  // 批注条都必须被填，不能再钉死 page1 是 timeline）
+  const allNotes = [0, 1, 2, 3].flatMap((p) => objs(`shibook:page:${p}`).filter((o) => o.kind === "slot-note"));
   return {
     p0: photos("shibook:page:0"),
     p1: photos("shibook:page:1"),
@@ -800,15 +809,16 @@ const autoState = await page.evaluate(() => {
     p3: photos("shibook:page:3"),
     captions: text("shibook:page:0") + text("shibook:page:1"),
     stickers: sticker("shibook:page:0") + sticker("shibook:page:1"),
-    notesFilled: notes.length > 0 && notes.every((o) => !String(o.text ?? "").includes("say something")),
+    notesFilled: allNotes.length > 0 && allNotes.every((o) => !String(o.text ?? "").includes("say something")),
     hasDecor: objs("shibook:page:1").every((o) => typeof o.left === "number" && Number.isFinite(o.left)),
   };
 });
 check(
   "auto layout fills all 4 pages + captions + slot notes + decor",
-  autoState.p0 >= 1 && autoState.p1 >= 3 && autoState.p2 >= 1 && autoState.p3 >= 1 &&
+  autoState.p0 >= Math.max(beforeP[0], 1) && autoState.p1 >= Math.max(beforeP[1], 1) &&
+    autoState.p2 >= Math.max(beforeP[2], 1) && autoState.p3 >= Math.max(beforeP[3], 1) &&
     autoState.captions >= 2 && autoState.stickers >= 1 && autoState.notesFilled && autoState.hasDecor,
-  JSON.stringify(autoState)
+  JSON.stringify({ ...autoState, beforeP })
 );
 // auto 结束回到 page0 且恢复含 photo+caption+sticker（NaN 存档修复的回归验证）
 const afterAuto = await page.evaluate(() => {
