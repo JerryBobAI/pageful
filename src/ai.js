@@ -40,6 +40,7 @@ Reply with ONLY minified JSON, no markdown fence:
       "Content-Type": "application/json",
       Authorization: `Bearer ${cfg.key}`,
     },
+    signal: AbortSignal.timeout(45000), // 网络黑洞兜底：无超时 busy 遮罩永转（识别大图慢网 45s 足够）
     body: JSON.stringify({
       model: cfg.model || "gpt-4o-mini",
       messages: [{ role: "user", content: parts }],

@@ -84,12 +84,24 @@ export async function getPhotoHigh(id) {
   return rec?.high ?? null;
 }
 
-// 从库中删除：IndexedDB 三档记录一并清掉（页面上已放置的副本是独立数据，不受影响）
+// 从库中删除：只删索引与 high 档，mid/thumb 留成孤儿档——页面存档里照片是 idb: 引用，
+// 切页/撤销重载时 hydratePageJSON 还要按 id 回填 mid，整条删掉会让页上照片变灰点
+// （「已放置的照片不受影响」承诺）。孤儿档无索引引用，库列表/自动排布都不受影响
 export async function deletePhoto(id) {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).delete(id);
+    const store = tx.objectStore(STORE);
+    const req = store.get(id);
+    req.onsuccess = () => {
+      const rec = req.result;
+      if (rec) {
+        delete rec.high;
+        store.put(rec);
+      } else {
+        store.delete(id);
+      }
+    };
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

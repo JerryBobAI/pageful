@@ -404,9 +404,9 @@ const pageShotCache = new Map(); // "i:mult" → jpeg dataURL
 async function renderPageShot(i, mult = 0.5) {
   const key = `${i}:${mult}`;
   if (pageShotCache.has(key)) return pageShotCache.get(key);
+  const off = new fabric.StaticCanvas(null, { width: PAGE_W, height: PAGE_H });
   try {
     const raw = localStorage.getItem(pageKey(i));
-    const off = new fabric.StaticCanvas(null, { width: PAGE_W, height: PAGE_H });
     if (raw) {
       await off.loadFromJSON(await hydratePageJSON(JSON.parse(raw)));
       off.renderAll();
@@ -415,12 +415,13 @@ async function renderPageShot(i, mult = 0.5) {
       await applyTemplate(off, i === 0 ? "cover" : "timeline", textures.cream);
     }
     const url = off.toDataURL({ format: "jpeg", quality: 0.8, multiplier: mult });
-    off.dispose();
     pageShotCache.set(key, url);
     return url;
   } catch (e) {
     console.warn("[pageshot]", i, e);
     return null;
+  } finally {
+    off.dispose(); // 失败路径也要释放离屏画布，别泄漏
   }
 }
 
@@ -510,6 +511,8 @@ function pushHistory() {
 async function restoreState(state) {
   await hydratePageJSON(state); // idb: 引用回填 mid dataURL（旧档全量 src 原样放行）
   placeGen++; // 在跑的入场动画残余 rAF 作废（settleAnims 已等过自然收尾，这里是防御）
+  restoring = true; // 守卫窗口：恢复中 switchPage/undo/redo 一律忽略——半恢复画布被
+  // saveCurrentPage 落盘会把页存档污染成缺对象状态（快速连点页签实锤路径）
   suppressHistory = true;
   suppressSave = true;
   clearTimeout(histTimer);
@@ -520,6 +523,7 @@ async function restoreState(state) {
     console.warn("[restore] loadFromJSON failed:", e);
     throw e;
   } finally {
+    restoring = false;
     suppressHistory = false;
     suppressSave = false;
   }
@@ -620,6 +624,8 @@ canvas.on("object:removed", () => { pushHistory(); scheduleSave(); });
 
 async function switchPage(i, { force = false, save = true, silent = false } = {}) {
   if (i === current && !force) return;
+  if (restoring) return; // 上一次恢复（切页/撤销/导出回放）还在逐对象重建画布——
+  // 此刻 saveCurrentPage 会把半恢复状态写进目标页键，污染存档
   setPendingSlot(null); // 待填槽属于旧页（槽对象将随画布重建作废），残留会让库图点选填错页
   clearSlotPulse();
   await settleAnims(); // 动画收尾的入栈/存档必须落在源页：current 还没改，先等它跑完
@@ -669,7 +675,9 @@ function renderTabs() {
       clearTimeout(peekTimer);
       peekTimer = setTimeout(async () => {
         const url = await renderPageShot(i, 0.35);
-        if (!url) return;
+        // 快照渲染是慢异步：等待期间已移开或页签已重建（b 离开 DOM）就别弹，
+        // 否则旧页缩略图会盖在错误的悬停位置上（幽灵气泡）
+        if (!url || !b.matches(":hover")) return;
         const peek = document.getElementById("tab-peek");
         peek.querySelector("img").src = url;
         peek.hidden = false;
@@ -954,6 +962,10 @@ async function handleFiles(files, { autoAdd = false, at = null } = {}) {
       }
     } catch (e) {
       console.error("photo failed", e);
+      // 解码失败（iPhone HEIC 等浏览器不支持的格式）静默会让用户以为没反应
+      toast(lang === "zh"
+        ? `有 1 张照片导入失败：格式不被支持（${f.name || "photo"}）`
+        : `1 photo failed to import: unsupported format (${f.name || "photo"})`);
     }
   }
   setPendingSlot(null); // 上传流程结束：无论选没选都清待填槽（cancel 不触发事件时的兜底）
@@ -1463,7 +1475,10 @@ function motionTick(ms) {
     } else if (o.motion === "sway") {
       o.set({ angle: o.__mBase.angle + spec.amp * Math.sin(ph) });
     } else if (o.motion === "glow") {
-      if (!o.shadow) o.set({ shadow: new fabric.Shadow({ color: "rgba(194,94,94,0.3)", blur: 3, offsetX: 0, offsetY: 0 }) });
+      if (!o.shadow) {
+        o.set({ shadow: new fabric.Shadow({ color: "rgba(194,94,94,0.3)", blur: 3, offsetX: 0, offsetY: 0 }) });
+        o.__glowShadow = true; // glow 自建的 shadow：关微动时连带清除（decor 自带 shadow 不误删）
+      }
       const w = Math.sin(ph) * 0.5 + 0.5; // 0~1：亮=大、暗=小，一体的呼吸（2026-12-19 用户裁决）
       o.shadow.blur = 3 + spec.amp * w;
       o.set({
@@ -1632,6 +1647,10 @@ function setMotion(mode) {
     ao.set({ top: ao.__mBase.top, angle: ao.__mBase.angle, scaleX: ao.__mBase.sx, scaleY: ao.__mBase.sy, opacity: ao.__mBase.op });
   }
   ao.set({ motion: mode === "none" ? undefined : mode });
+  if (mode === "none" && ao.__glowShadow) {
+    ao.set({ shadow: null }); // glow 自建的光晕随关闭一起撤——否则贴纸永久带粉红光晕
+    ao.__glowShadow = undefined;
+  }
   ao.__mBase = null; // 下个 tick 拿当前位置重记基准
   canvas.requestRenderAll();
   scheduleSave();
@@ -1777,6 +1796,7 @@ function renderTemplateSwatches() {
     b.onclick = async () => {
       playSfx("click", { volume: 0.18 });
       if (!(await confirmRedoPage())) return;
+      setPendingSlot(null); // 重做会重建槽位，残留的待填槽对象（已被 clear）会让下次库图点选按旧几何错位
       // 重做本页但复用照片：按页面上位置排序，依次填进新模板空槽（无槽时散放，照片不丢）；
       // 库源已删的照片用页上图像源兜底（与整本排布 ownSrcs 同款——删库不删页上副本）
       const ownObjs = canvas
@@ -1893,16 +1913,35 @@ async function sanitizedShot(state) {
 
 const USER_TPL_KEY = "shibook:user-tpls";
 function loadUserTpls() {
-  try { return JSON.parse(localStorage.getItem(USER_TPL_KEY)) ?? []; } catch { return []; }
+  try {
+    const list = JSON.parse(localStorage.getItem(USER_TPL_KEY)) ?? [];
+    // 同域多工具共享 localStorage（one-mac /tools/* 同源）：shot 只信 dataURL 形态、
+    // json 只信字符串——被污染的数据直接剔除，防 <img src="${tpl.shot}"> 注入面
+    return list.filter(
+      (x) => x && typeof x.json === "string"
+        && typeof x.shot === "string" && x.shot.startsWith("data:image/")
+    );
+  } catch { return []; }
 }
 function saveUserTpls(list) {
-  localStorage.setItem(USER_TPL_KEY, JSON.stringify(list));
+  try {
+    localStorage.setItem(USER_TPL_KEY, JSON.stringify(list));
+  } catch {
+    toast(lang === "zh" ? "⚠ 存储空间不足，模板未保存" : "⚠ Storage full — template not saved");
+  }
 }
 
 async function applyUserTemplate(tpl) {
   playSfx("click", { volume: 0.18 });
   if (!(await confirmRedoPage())) return;
-  await restoreState(JSON.parse(tpl.json));
+  setPendingSlot(null); // 模板重做会重建槽位，残留的待填槽几何已失效
+  await settleAnims(); // 动画收尾的入栈/存档落在当前页：restoreState 的 placeGen++ 会作废在跑动画
+  try {
+    await restoreState(JSON.parse(tpl.json));
+  } catch {
+    toast(lang === "zh" ? "模板数据损坏，应用失败" : "Template data is corrupted");
+    return;
+  }
   saveCurrentPage();
   pushHistoryNow();
   toast(t("toastTplApplied"));
@@ -1986,7 +2025,17 @@ function animatePlace(obj, { scaleFrom = 0 } = {}) {
   suppressSave = true;
   suppressHistory = true; // 动画中间态（angle/scale 过冲值）不进撤销栈——否则 undo 恢复出的是带贴纸的中间态
   const step = (now) => {
-    if (myGen !== placeGen) return; // 画布已被恢复流程重建：静默退出，不收尾不改对象
+    if (myGen !== placeGen) {
+      // 画布已被恢复流程重建（placeGen++）：对象引用已不在画布，动画静默作废——
+      // 但计数必须放回，否则 placeAnims 永远 >0、suppressSave 卡 true，自动存档停摆
+      // （用户模板应用/导出回放路径没有 settleAnims 前置，动画中作废实锤可达）
+      placeAnims--;
+      if (placeAnims === 0) {
+        suppressSave = false;
+        suppressHistory = false;
+      }
+      return;
+    }
     const k = Math.min(1, (now - t0) / dur);
     // easeOutBack：过冲回弹，摇摆感来自角度先欠后过的弧线
     const c1 = 1.70158;
@@ -2218,7 +2267,9 @@ async function runAutoLayout(range = "all") {
       // fetch 网络层失败（CORS/断网）只会报 Failed to fetch，翻译成可操作的提示
       aiFail = e instanceof TypeError
         ? "network/CORS blocked — check Base URL"
-        : String(e?.message ?? e).slice(0, 80);
+        : e?.name === "TimeoutError" || e?.name === "AbortError"
+          ? "AI timed out — check network"
+          : String(e?.message ?? e).slice(0, 80);
       console.warn("AI annotate failed", e);
     }
   }
@@ -2509,6 +2560,7 @@ document.getElementById("btn-export-go").onclick = async () => {
   const overlay = document.getElementById("export-overlay");
   const progress = document.getElementById("export-progress");
   overlay.hidden = false;
+  await settleAnims(); // 动画收尾后取快照：restoreState 回放会作废在跑动画，中间态不入栈/存档
   const snapshot = snapshotJSON(); // 导完恢复现场（微动归位基准态）
   try {
     const doc = new jsPDF({ unit: "mm", format: "a5", orientation: "portrait" });
