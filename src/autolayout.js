@@ -31,11 +31,13 @@ export function planPages(ids, numPages = BOOK_PLAN.length, onlyPage = null, pag
     const own = pagePhotoIds ?? [];
     if (!own.length) {
       const p = BOOK_PLAN[onlyPage % BOOK_PLAN.length];
-      return [{
-        page: onlyPage,
-        tpl: p.tpl,
-        photoIds: Array.from({ length: p.slots }, (_, i) => ids[i % ids.length]),
-      }];
+      // 页内去重：2 张照片填 3 格排 2 张留 1 待填，不把第 1 张复制进第 3 格
+      const photoIds = [];
+      for (let i = 0; i < p.slots; i++) {
+        const id = ids[i % ids.length];
+        if (!photoIds.includes(id)) photoIds.push(id);
+      }
+      return [{ page: onlyPage, tpl: p.tpl, photoIds }];
     }
     return [{ page: onlyPage, ...pickPagePlan(ids, own, pageSlots) }];
   }
