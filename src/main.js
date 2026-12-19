@@ -1434,9 +1434,20 @@ function coachPlace() {
   coachHole.style.top = `${r.top - pad}px`;
   coachHole.style.width = `${r.width + pad * 2}px`;
   coachHole.style.height = `${r.height + pad * 2}px`;
-  coachTip.textContent = t(coachTip.dataset.key ?? "").replace("{mod}", isMac ? "⌘" : "Ctrl");
-  coachTip.style.top = `${r.top + r.height / 2}px`; // 配 CSS translateY(-50%) 垂直居中
-  coachTip.style.right = `${window.innerWidth - r.left + 12}px`; // 气泡贴洞左侧
+  coachTip.textContent = t(coachTip.dataset.key ?? "").replace("{mod}", isMac ? "⌥" : "Ctrl");
+  // 气泡默认贴洞左侧垂直居中；洞靠屏幕左缘（照片库引导）时左空间放不下——
+  // 翻转到洞下方左对齐，钳制视口内（曾实锤：气泡定位到屏幕外，用户看到蒙版却没说明）
+  if (r.left >= 260) {
+    coachTip.style.top = `${r.top + r.height / 2}px`; // 配 CSS translateY(-50%) 垂直居中
+    coachTip.style.right = `${window.innerWidth - r.left + 12}px`; // 气泡贴洞左侧
+    coachTip.style.left = "auto";
+    coachTip.style.transform = "translateY(-50%)";
+  } else {
+    coachTip.style.top = `${r.bottom + 12}px`;
+    coachTip.style.left = `${Math.max(8, Math.min(r.left - 8, window.innerWidth - 236))}px`;
+    coachTip.style.right = "auto";
+    coachTip.style.transform = "none";
+  }
 }
 function coachShow(key, target, tipKey) {
   if (!target || localStorage.getItem(`shibook:coached:${key}`)) return;
