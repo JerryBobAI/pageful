@@ -1489,24 +1489,47 @@ requestAnimationFrame(motionLoop);
 let motionPaused = false;
 canvas.on("mouse:down", (e) => {
   // 多选/框选拖动时 e.target 是 ActiveSelection（无 motion）——查组内成员，
-  // 否则拖组含浮动贴纸时微动照样写子对象位置、闪烁复发
+  // 否则拖组含浮动贴纸时微动照样写子对象位置、闪烁复发。
+  // 不用 isType：fabric v6 isType 大小写敏感（type 是小写 "activeselection"），
+  // 传 "activeSelection" 匹配失败且 minified 构建下类名不可靠——鸭子类型 getObjects 最稳
   const t = e.target;
   const hit = MOTION_SPEC[t?.motion]
-    || (t?.isType?.("activeSelection") && t.getObjects().some((o) => MOTION_SPEC[o.motion]));
+    || (typeof t?.getObjects === "function" && t.getObjects().some((o) => MOTION_SPEC[o.motion]));
   if (hit) motionPaused = true;
 });
 canvas.on("mouse:up", () => {
   if (!motionPaused) return;
   motionPaused = false;
+  // 重记延迟一拍：多选拖动松手时 fabric 先触发 mouse:up 再把组位移写回子对象，
+  // 立即重记会读到拖前位置——贴纸松手后闪回原处；setTimeout 0 排到写回之后。
+  // 多选未解散时子对象 top 是组相对坐标，基准语义不对——跳过，等 deselect 再记
+  setTimeout(() => {
+    for (const o of canvas.getObjects()) {
+      if (!MOTION_SPEC[o.motion] || o.parent || o.group) continue;
+      o.__mBase = {
+        top: o.top, angle: o.angle ?? 0,
+        sx: o.scaleX, sy: o.scaleY, op: o.opacity ?? 1,
+        phase: Math.random() * Math.PI * 2,
+      };
+    }
+    canvas.requestRenderAll();
+  }, 0);
+});
+// 多选解散（点空白/切选中）时 fabric 把子对象坐标写回绝对值——此刻重记基准，
+// 否则基准停留在组相对坐标、deselect 后贴纸闪跳
+canvas.on("selection:cleared", () => {
   for (const o of canvas.getObjects()) {
-    if (!MOTION_SPEC[o.motion]) continue;
+    if (!MOTION_SPEC[o.motion] || o.parent || o.group) continue;
     o.__mBase = {
       top: o.top, angle: o.angle ?? 0,
       sx: o.scaleX, sy: o.scaleY, op: o.opacity ?? 1,
       phase: Math.random() * Math.PI * 2,
     };
   }
-  canvas.requestRenderAll();
+});
+// blur 兜底：mouse:down 后页面失焦（切走/弹窗）收不到 mouse:up——微动永久挂起
+window.addEventListener("blur", () => {
+  motionPaused = false;
 });
 
 // 聚光灯新手引导（2026-12-19 用户裁决：晃一下太快看不见，要浮层遮罩式）：全屏蒙版 +
