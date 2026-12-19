@@ -1,6 +1,6 @@
 # Pageful（拾页）— 状态档案
 
-MVP 已完成并通过 headless 冒烟（2026-12-16，26/26 PASS）。决策记录见 PROJECT_BACKGROUND.md。
+MVP 已完成并通过 headless 冒烟（2026-12-16，26/26；2026-12-19 扩至 47/47 PASS）。决策记录见 PROJECT_BACKGROUND.md。
 
 ## 当前状态
 
@@ -26,6 +26,7 @@ MVP 已完成并通过 headless 冒烟（2026-12-16，26/26 PASS）。决策记�
 - **init 字体竞速**：`fonts.ready` 实测可拖 7s+（Google Fonts CDN 慢加载窗口，headless 探针只等 4–5s 会误判「页面挂死」）——2.5s 竞速先初始化，字体就绪后后台 `initDimensions()` 全量重排补渲染
 - **存储**：IndexedDB 三档照片 + localStorage 引用化瘦身（`idb:`/`bg:` 引用，恢复回填）；无后端，照片不出本地
 - **i18n**：英文默认，`?lang=zh` 切中文；applyI18n 全键化
+- **2026-12-19 交互升级批次**：**贴纸拖放**（与库照片同语法 `application/x-pageful-sticker`，drop 落点即贴 + `dragKind` 分流 footer 提示「松手把贴纸贴在落点」；button 可拖、img 自身 draggable=false 防抢事件）；**贴纸尺寸归一**（`stickerFit = min(0.85, 120/max(w,h))`——面板 ~240px vs 画布 874px 视觉比 ~3.6:1，画布上最大边 120px 与预览观感对齐，旧 0.85 让胶带 272px 占页宽 31%）；**微动系统**（选中贴纸出四档按钮：无/浮动/摇摆/呼吸——float top ±4px、sway angle ±2.5°、glow shadow.blur 呼吸 3~10；30fps 节流 rAF，无微动对象时零重绘；`motion` 进 EXTRA_PROPS 序列化；`__mBase` 基准惰性建立 + object:modified 重记（拖动后不归位跳回））；**文字加粗 toggle**（btn-bold 与 btn-ink 并排，fontWeight 400↔700，≥600 视为粗；手写字体多只有 400 档、600/700 由浏览器合成加粗——「中文默认看着粗」实为笔画粗 + title/date/highlight 预设字重）；**默认字号降档**（title 88/note 44/date 38/quote 36/highlight 40/checklist 38——用户反馈中文字体视觉比英文明显大，靠降字号而非缩字重）；**自定义模板（脱敏版式，用户防泄密裁决）**：「存为模板」入口 → `sanitizeTplJSON`：照片按几何转空槽虚线框（复用 slotPlaceholdersFrom 换算、slotIndex 沿用槽内照片原有编号、散放照片从 max+1 起编）+ 文字按字号分档泛化（≥70→BIG TITLE / ≥44→write something… / 其余→note here）+ 缩略图走离屏 StaticCanvas 渲染脱敏 JSON——json/缩略图/localStorage 均不携带真实照片与文字；应用走 restoreState 全量回放（槽位可正常点填，与内置模板同心智）；模板卡 hover ✕ 删除带确认层；**undo×微动实锤坑**：`pushHistoryNow` 触发后不清 `histTimer`（僵尸 id）→ `undo` 的 `flushHistory` 误判有挂起操作补推快照，微动每帧改 top 让快照字符串永远「不同」→ 查重失效、撤销栈堆满微动中间态，undo pop 掉微动态快照、恢复的仍是含贴纸的快照（表现：贴纸怎么都撤不掉）。修三处：pushHistoryNow 开头清 timer；`snapshotJSON()` 统一 4 处 toObject 调用点（微动对象归位 `__mBase` 基准再序列化，glow 只动 blur 不归位）；setMotion 切换前先归位再改（别把偏移定格成新基准）
 
 ## 验证
 
