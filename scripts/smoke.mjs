@@ -509,25 +509,37 @@ check("bold toggle flips fontWeight both ways",
 const tplPhotosBefore = await page.evaluate(() =>
   window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length
 );
+const tplSecret = "我家宝贝12月28日生日快乐"; // 模拟用户改写的隐私文字，存档后全文级检查不得出现
+await page.evaluate((s) => {
+  const c = window.__shibook.canvas;
+  const t = c.getObjects().find((o) => o.isType?.("i-text"));
+  if (t) { t.set({ text: s }); c.discardActiveObject(); }
+}, tplSecret);
 await page.evaluate(() => document.getElementById("btn-save-tpl").click());
 await page.waitForFunction(
   () => JSON.parse(localStorage.getItem("shibook:user-tpls") ?? "[]").length === 1,
   null, { timeout: 8000, polling: 250 }
 );
-const tplInfo = await page.evaluate(() => {
+const tplInfo = await page.evaluate((secret) => {
   const mine = JSON.parse(localStorage.getItem("shibook:user-tpls"))[0];
-  const j = JSON.parse(mine.json);
+  const raw = mine.json;
+  const j = JSON.parse(raw);
   const allowed = new Set(["BIG TITLE", "write something…", "note here"]);
+  const isText = (o) => ["itext", "textbox", "text"].includes(String(o.type ?? "").toLowerCase().replace(/[-_]/g, ""));
+  const textObjs = j.objects.filter((o) => isText(o) && o.kind !== "slot-hint");
   return {
     hasShot: !!mine.shot,
-    leakedIdbRef: JSON.stringify(j).includes("idb:"),
+    leakedIdbRef: raw.includes("idb:"),
+    leakedSecret: raw.includes(secret),
     tplPhotos: j.objects.filter((o) => o.kind === "photo").length,
     tplSlots: j.objects.filter((o) => o.kind === "slot").length,
-    textLeak: j.objects.some((o) => (o.type === "i-text" || o.type === "textbox") && o.kind !== "slot-hint" && !allowed.has(o.text)),
+    // 甄别计数：命中 0 说明 type 判断失配（fabric v6 输出 "IText"），断言盲区会假绿
+    textCount: textObjs.length,
+    textLeak: textObjs.some((o) => !allowed.has(o.text)),
   };
-});
-check("save page as sanitized template (no photo refs, generic texts, empty slots)",
-  tplPhotosBefore >= 2 && tplInfo.hasShot && !tplInfo.leakedIdbRef && tplInfo.tplPhotos === 0 && tplInfo.tplSlots >= 2 && !tplInfo.textLeak,
+}, tplSecret);
+check("save page as sanitized template (no photo refs, no secrets, empty slots)",
+  tplPhotosBefore >= 2 && tplInfo.hasShot && !tplInfo.leakedIdbRef && !tplInfo.leakedSecret && tplInfo.tplPhotos === 0 && tplInfo.tplSlots >= 2 && tplInfo.textCount >= 1 && !tplInfo.textLeak,
   JSON.stringify(tplInfo));
 await page.click(".tab-add");
 await page.waitForFunction(

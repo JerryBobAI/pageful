@@ -437,19 +437,23 @@ async function hydratePageJSON(state) {
 }
 
 let histTimer = null;
-// 微动对象序列化归位：float/sway 每帧改 top/angle，快照若捕捉到偏移，
-// 「每次 push 快照都不同」会让撤销栈堆满微动中间态（undo 表现为恢复到偏移位置、
-// 贴纸怎么都撤不掉）。序列化前把微动对象归位到 __mBase 基准态；glow 只动 shadow.blur，
-// 视觉微差可辨度低，不归位。所有 canvas.toObject(EXTRA_PROPS) 调用点统一走这里。
+// 微动对象序列化归位：float/sway 每帧改 top/angle、glow 每帧改 opacity/scale，
+// 快照若捕捉到偏移，「每次 push 快照都不同」会让撤销栈堆满微动中间态（undo 表现为
+// 恢复到偏移位置、贴纸怎么都撤不掉）。序列化前把微动对象归位到 __mBase 基准态；
+// glow 的 shadow.blur 走绝对范围（3~8）自愈，不进基准。所有 canvas.toObject(EXTRA_PROPS)
+// 调用点统一走这里。
 function snapshotJSON() {
   const json = canvas.toObject(EXTRA_PROPS);
   const objs = canvas.getObjects();
   for (let i = 0; i < objs.length; i++) {
     const o = objs[i];
     const so = json.objects[i];
-    if (o.motion && o.__mBase && so && o.motion !== "glow") {
+    if (o.motion && o.__mBase && so) {
       so.top = o.__mBase.top;
       so.angle = o.__mBase.angle;
+      so.scaleX = o.__mBase.sx;
+      so.scaleY = o.__mBase.sy;
+      so.opacity = o.__mBase.op;
     }
   }
   return json;
@@ -1347,7 +1351,7 @@ function updateInkBtn() {
 const MOTION_SPEC = {
   float: { amp: 4, speed: 0.5 }, // ±4px 上下，约 2s 一个来回
   sway: { amp: 2.5, speed: 0.4 }, // ±2.5° 摇摆
-  glow: { amp: 3.5, speed: 0.35 }, // shadow blur 3~10 呼吸
+  glow: { amp: 5, speed: 0.35 }, // 光晕 blur 3~8 + 忽明忽暗 + 微缩放 ±2.5%，同相一体呼吸
 };
 let motionLast = 0;
 function motionTick(ms) {
@@ -1357,7 +1361,11 @@ function motionTick(ms) {
   for (const o of canvas.getObjects()) {
     const spec = MOTION_SPEC[o.motion];
     if (!spec) continue;
-    if (!o.__mBase) o.__mBase = { top: o.top, angle: o.angle ?? 0, phase: Math.random() * Math.PI * 2 };
+    if (!o.__mBase) o.__mBase = {
+      top: o.top, angle: o.angle ?? 0,
+      sx: o.scaleX, sy: o.scaleY, op: o.opacity ?? 1,
+      phase: Math.random() * Math.PI * 2,
+    };
     const ph = (ms / 1000) * spec.speed * Math.PI * 2 + o.__mBase.phase;
     if (o.motion === "float") {
       o.set({ top: o.__mBase.top + spec.amp * Math.sin(ph) });
@@ -1365,7 +1373,13 @@ function motionTick(ms) {
       o.set({ angle: o.__mBase.angle + spec.amp * Math.sin(ph) });
     } else if (o.motion === "glow") {
       if (!o.shadow) o.set({ shadow: new fabric.Shadow({ color: "rgba(194,94,94,0.3)", blur: 3, offsetX: 0, offsetY: 0 }) });
-      o.shadow.blur = 3 + spec.amp * (Math.sin(ph) * 0.5 + 0.5);
+      const w = Math.sin(ph) * 0.5 + 0.5; // 0~1：亮=大、暗=小，一体的呼吸（2026-12-19 用户裁决）
+      o.shadow.blur = 3 + spec.amp * w;
+      o.set({
+        opacity: o.__mBase.op - 0.2 * (1 - w),
+        scaleX: o.__mBase.sx * (1 + 0.025 * Math.sin(ph)),
+        scaleY: o.__mBase.sy * (1 + 0.025 * Math.sin(ph)),
+      });
     }
     dirty = true;
   }
@@ -1390,8 +1404,9 @@ function updateMotionBtns() {
 function setMotion(mode) {
   const ao = getActive();
   if (ao?.kind !== "sticker") return;
-  if (ao.motion && ao.motion !== "glow" && ao.__mBase) {
-    ao.set({ top: ao.__mBase.top, angle: ao.__mBase.angle }); // 从微动态归位，别把偏移定格成新基准
+  if (ao.motion && ao.__mBase) {
+    // 从微动位全归位（含 glow 的 scale/opacity），别把偏移定格成新基准
+    ao.set({ top: ao.__mBase.top, angle: ao.__mBase.angle, scaleX: ao.__mBase.sx, scaleY: ao.__mBase.sy, opacity: ao.__mBase.op });
   }
   ao.set({ motion: mode === "none" ? undefined : mode });
   ao.__mBase = null; // 下个 tick 拿当前位置重记基准
@@ -1466,10 +1481,12 @@ canvas.on("selection:cleared", updateMotionBtns);
 canvas.on("selection:created", updateBoldBtn);
 canvas.on("selection:updated", updateBoldBtn);
 canvas.on("selection:cleared", updateBoldBtn);
-// 微动对象被拖动/旋转后重记基准——不然松手瞬间跳回微动前的位置
+// 微动对象被拖动/旋转/缩放后重记基准——不然松手瞬间跳回微动前的位置
 canvas.on("object:modified", (e) => {
   const o = e.target;
-  if (o?.motion && o.__mBase) o.__mBase = { top: o.top, angle: o.angle ?? 0, phase: o.__mBase.phase };
+  if (o?.motion && o.__mBase) {
+    o.__mBase = { ...o.__mBase, top: o.top, angle: o.angle ?? 0, sx: o.scaleX, sy: o.scaleY };
+  }
 });
 canvas.on("selection:created", refreshHint);
 canvas.on("selection:updated", refreshHint);
@@ -1612,7 +1629,11 @@ function sanitizeTplJSON(state) {
         selectable: false, evented: true, kind: "slot-hint", slotIndex: geo.slotIndex,
       });
     } else {
-      if ((o.type === "i-text" || o.type === "textbox") && o.kind !== "slot-hint") {
+      // 文字甄别不能用 kind:"text"（模板自带文字无 kind 标记）也不能用 v5 的
+      // type:"i-text"（fabric v6 序列化输出类名 "IText"——曾致脱敏从未命中、
+      // 用户实测原文泄漏）。小写化宽松匹配三形态。
+      const t = String(o.type ?? "").toLowerCase().replace(/[-_]/g, "");
+      if ((t === "itext" || t === "textbox" || t === "text") && o.kind !== "slot-hint") {
         o.text = o.fontSize >= 70 ? "BIG TITLE" : o.fontSize >= 44 ? "write something…" : "note here";
       }
       out.push(o);
