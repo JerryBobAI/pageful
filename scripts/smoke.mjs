@@ -423,6 +423,148 @@ check("handwriting font swatches (EN 3 + ZH 4)", enSwatches === 3 && zhSwatches 
 const stickerCount = await page.evaluate(() => document.querySelectorAll("#sticker-grid button").length);
 check("stickers expanded to 36", stickerCount === 36, `${stickerCount}`);
 
+// 5.515 贴纸拖放：dragstart 带 sticker id → drop 落点入画布，尺寸归一（最大边≈120px，与预览观感对齐）
+// 注：第 3 节已在本页放过一个贴纸，计数基线 stBase，undo 后回基线即可
+const stBase = await page.evaluate(() =>
+  window.__shibook.canvas.getObjects().filter((o) => o.kind === "sticker").length
+);
+const stDrop = toScreen({ x: 405, y: 310 });
+const stInfo = await page.evaluate(async ({ cx, cy }) => {
+  const b = document.querySelector("#sticker-grid button");
+  const dt = new DataTransfer();
+  b.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
+  const stickerId = dt.getData("application/x-pageful-sticker");
+  if (!stickerId) return { why: "dragstart 未带 sticker id" };
+  const ev = new DragEvent("drop", { bubbles: true, cancelable: true, clientX: cx, clientY: cy });
+  Object.defineProperty(ev, "dataTransfer", { value: dt });
+  window.dispatchEvent(ev);
+  await new Promise((r) => setTimeout(r, 1200)); // 等贴纸图加载 + 入场动画收尾
+  const s = window.__shibook.canvas.getObjects().filter((o) => o.kind === "sticker").pop();
+  if (!s) return { why: "drop 后画布无贴纸" };
+  return {
+    count: window.__shibook.canvas.getObjects().filter((o) => o.kind === "sticker").length,
+    maxSide: Math.round(Math.max(s.width * s.scaleX, s.height * s.scaleY)),
+    left: Math.round(s.left), top: Math.round(s.top),
+  };
+}, { cx: stDrop.x, cy: stDrop.y });
+check("sticker drag drops at point, size normalized (~120px)",
+  stInfo.count === stBase + 1 && stInfo.maxSide > 0 && stInfo.maxSide <= 122 && Math.abs(stInfo.left - 405) < 40 && Math.abs(stInfo.top - 310) < 40,
+  JSON.stringify(stInfo));
+
+// 5.516 微动：选中贴纸出四档按钮 → 浮动真的在动 + motion 随快照序列化 + 呼吸挂 shadow
+const motionInfo = await page.evaluate(async () => {
+  const c = window.__shibook.canvas;
+  const s = c.getObjects().find((o) => o.kind === "sticker");
+  if (!s) return { why: "no sticker" };
+  c.setActiveObject(s);
+  if (document.getElementById("motion-row").hidden) return { why: "motion-row hidden" };
+  document.getElementById("motion-float").click();
+  const t1 = s.top;
+  await new Promise((r) => setTimeout(r, 700));
+  const t2 = s.top;
+  const serialized = JSON.stringify(c.toObject(["kind", "slotIndex", "photoId", "motion"]));
+  document.getElementById("motion-glow").click();
+  const blurs = [];
+  for (let i = 0; i < 8; i++) {
+    await new Promise((r) => setTimeout(r, 150));
+    blurs.push(s.shadow?.blur ?? -1); // 采样 1.2s（约 42% 周期），双采样可能撞上相近相位
+  }
+  document.getElementById("motion-none").click();
+  c.discardActiveObject();
+  return {
+    floated: Math.abs(t1 - t2) > 0.5,
+    serializedMotion: /"motion":"float"/.test(serialized),
+    breathing: blurs[0] >= 0 && Math.max(...blurs) - Math.min(...blurs) > 0.5,
+  };
+});
+check("sticker motion: float animates + serializes, glow breathes",
+  motionInfo.floated === true && motionInfo.serializedMotion === true && motionInfo.breathing === true,
+  JSON.stringify(motionInfo));
+await page.evaluate(() => window.__shibook.undo()); // 移除测试贴纸，别污染后续断言
+await page.waitForFunction(
+  (n) => window.__shibook.canvas.getObjects().filter((o) => o.kind === "sticker").length === n,
+  stBase, { timeout: 8000, polling: 250 }
+);
+
+// 5.517 加粗开关：选中标题（预设 700）→ 切 400 → 再切回 700
+const boldInfo = await page.evaluate(() => {
+  const c = window.__shibook.canvas;
+  const txt = c.getObjects().find((o) => o.isType?.("i-text"));
+  if (!txt) return { why: "no text" };
+  c.setActiveObject(txt);
+  const btn = document.getElementById("btn-bold");
+  if (btn.disabled) return { why: "btn-bold disabled with text selected" };
+  const w0 = Number(txt.fontWeight ?? 400);
+  btn.click();
+  const w1 = Number(txt.fontWeight);
+  btn.click();
+  const w2 = Number(txt.fontWeight);
+  c.discardActiveObject();
+  return { w0, w1, w2 };
+});
+check("bold toggle flips fontWeight both ways",
+  boldInfo.w0 >= 600 && boldInfo.w1 < 600 && boldInfo.w2 >= 600, JSON.stringify(boldInfo));
+
+// 5.518 自定义模板（脱敏版式）：存 → json 无 idb:/无原文 → 新页应用 → 照片位变空槽 → 删页+清档
+const tplPhotosBefore = await page.evaluate(() =>
+  window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length
+);
+await page.evaluate(() => document.getElementById("btn-save-tpl").click());
+await page.waitForFunction(
+  () => JSON.parse(localStorage.getItem("shibook:user-tpls") ?? "[]").length === 1,
+  null, { timeout: 8000, polling: 250 }
+);
+const tplInfo = await page.evaluate(() => {
+  const mine = JSON.parse(localStorage.getItem("shibook:user-tpls"))[0];
+  const j = JSON.parse(mine.json);
+  const allowed = new Set(["BIG TITLE", "write something…", "note here"]);
+  return {
+    hasShot: !!mine.shot,
+    leakedIdbRef: JSON.stringify(j).includes("idb:"),
+    tplPhotos: j.objects.filter((o) => o.kind === "photo").length,
+    tplSlots: j.objects.filter((o) => o.kind === "slot").length,
+    textLeak: j.objects.some((o) => (o.type === "i-text" || o.type === "textbox") && o.kind !== "slot-hint" && !allowed.has(o.text)),
+  };
+});
+check("save page as sanitized template (no photo refs, generic texts, empty slots)",
+  tplPhotosBefore >= 2 && tplInfo.hasShot && !tplInfo.leakedIdbRef && tplInfo.tplPhotos === 0 && tplInfo.tplSlots >= 2 && !tplInfo.textLeak,
+  JSON.stringify(tplInfo));
+await page.click(".tab-add");
+await page.waitForFunction(
+  () => document.querySelectorAll("#tabs .tab:not(.tab-add)").length === 5,
+  null, { timeout: 5000, polling: 250 }
+);
+const tplApplied = await page.evaluate(async () => {
+  const btns = document.querySelectorAll("#tpl-grid button");
+  btns[btns.length - 1].click(); // 最后一张 = 用户模板卡
+  await new Promise((r) => setTimeout(r, 1500)); // loadFromJSON + 槽位重建
+  const c = window.__shibook.canvas;
+  return {
+    photos: c.getObjects().filter((o) => o.kind === "photo").length,
+    slots: c.getObjects().filter((o) => o.kind === "slot").length,
+    total: c.getObjects().length,
+  };
+});
+check("apply sanitized custom template: photos become empty slots",
+  tplApplied.photos === 0 && tplApplied.slots >= 2, JSON.stringify(tplApplied));
+await page.evaluate(() => document.querySelectorAll("#tabs .tab:not(.tab-add)")[4].querySelector(".tab-del").click());
+await page.waitForFunction(
+  () => document.getElementById("modal-confirm").classList.contains("show"),
+  null, { timeout: 5000, polling: 250 }
+);
+await page.click("#btn-cf-yes");
+await page.waitForFunction(
+  () => document.querySelectorAll("#tabs .tab:not(.tab-add)").length === 4,
+  null, { timeout: 5000, polling: 250 }
+);
+await page.evaluate(() => localStorage.setItem("shibook:user-tpls", "[]"));
+// 删当前页后 current 落在第 4 页——切回第 1 页，5.52 起的照片断言数的是 cover
+await page.evaluate(() => document.querySelectorAll("#tabs .tab:not(.tab-add)")[0].click());
+await page.waitForFunction(
+  () => window.__shibook.currentRef() === 0,
+  null, { timeout: 5000, polling: 250 }
+);
+
 // 5.52 库照片删除：hover ✕ 角标 → 库减一，页面上已放置副本保留
 const libBefore = await page.evaluate(() => JSON.parse(localStorage.getItem("shibook:library") ?? "[]").length);
 await page.evaluate(() => document.querySelector("#photo-lib .photo-del").click());
