@@ -8,11 +8,13 @@ export const BOOK_PLAN = [
 ];
 
 // 照片顺序填入各页空槽；不够时循环复用（自动排布定位是「给照片就能测整本」）。
-// onlyPage：只排这一页——模板按当前页照片数选（槽容量 >= n 的最小者，绝不丢照片；
-// 旧逻辑硬编码 BOOK_PLAN[页号]，3 照片页在页号 0 被重排成 1 槽封面——用户实测）。
-// pagePhotoIds：当前页已有照片（优先保留原样重排），不足从 ids 补（调用方已按未用优先排好序）；
-// photoIds 多于槽数时超出部分自然散放（addPhotoObject 无空槽走 findFreeSpot）
-export function planPages(ids, numPages = BOOK_PLAN.length, onlyPage = null, pagePhotoIds = null) {
+// onlyPage：只排这一页——模板档位 cap = max(当前页模板槽数, 当前页照片数)（钳 4）：
+//   4 格模板放 3 张留 1 格待填，排布不该降级成 3 格（用户实测）；反过来 3 张散落在
+//   1 槽封面该升到 3 格（同日早前实锤）。pageSlots 由调用方按画布统计（空槽占位 +
+//   已填槽照片）。photoIds 不凑数：页上照片就排页上照片，槽多留空待填——复制重复
+//   照片是无中生有。photoIds 多于槽数时超出部分自然散放（addPhotoObject 无空槽走
+//   findFreeSpot）
+export function planPages(ids, numPages = BOOK_PLAN.length, onlyPage = null, pagePhotoIds = null, pageSlots = 0) {
   if (!ids.length && !(pagePhotoIds ?? []).length) return [];
   if (onlyPage !== null) {
     const own = pagePhotoIds ?? [];
@@ -24,14 +26,13 @@ export function planPages(ids, numPages = BOOK_PLAN.length, onlyPage = null, pag
         photoIds: Array.from({ length: p.slots }, (_, i) => ids[i % ids.length]),
       }];
     }
-    const cap = [1, 2, 3, 4].find((c) => c >= own.length) ?? 4;
+    const cap = Math.min(4, Math.max(pageSlots ?? 0, own.length, 1));
     const tplByCap = { 1: "cover", 2: "polaroid", 3: "timeline", 4: "collage" };
     const photoIds = [...own];
     for (const id of ids) {
       if (photoIds.length >= cap) break;
       if (!photoIds.includes(id)) photoIds.push(id);
     }
-    while (photoIds.length < cap && photoIds.length) photoIds.push(photoIds[0]);
     return [{ page: onlyPage, tpl: tplByCap[cap], photoIds }];
   }
   let k = 0;

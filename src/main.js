@@ -2153,8 +2153,15 @@ async function runAutoLayout(range = "all") {
   }
 
   const plan = range === "page"
-    ? planPages(orderedPhotos().map((l) => l.id), pages.length, current,
-        canvas.getObjects().filter((o) => o.kind === "photo" && o.photoId).map((o) => o.photoId))
+    ? (() => {
+        // 当前页模板槽数 = 空槽占位 + 已填槽照片（照片入槽后占位被移除但 slotIndex 保留）；
+        // 自动排布保持这个容量档位（4 格模板 3 张照片不被降级成 3 格），照片更多才升档
+        const ownObjs = canvas.getObjects().filter((o) => o.kind === "photo" && o.photoId);
+        const pageSlots = canvas.getObjects().filter((o) => o.kind === "slot").length
+          + ownObjs.filter((o) => (o.slotIndex ?? -1) >= 0).length;
+        return planPages(orderedPhotos().map((l) => l.id), pages.length, current,
+          ownObjs.map((o) => o.photoId), pageSlots);
+      })()
     : planPages(orderedPhotos().map((l) => l.id), pages.length);
   let captionSeq = 0;
   for (const { page, tpl, photoIds } of plan) {
