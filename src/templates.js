@@ -332,6 +332,46 @@ export function nextEmptySlotIndex(canvas) {
   return slots.find((s) => !used.has(s.slotIndex)) ?? null;
 }
 
+// 中心锚定落点：首选页面正中，被占就从中心网格扩散找最近空位（默认避让照片/槽/卡/文字）。
+// kinds 可收窄避让面：大槽页面（timeline 3×430 槽）上大元素横向必撞 → 调用方用更窄的
+// kinds 二轮扫描（文字允许压槽/照片，手帐叠贴美学），仍无解再走各自 fallback。
+// 语义：点击 = 帮我找个显眼空位（离视线中心越近越好），拖动 = 松手点说了算（走 freeAt）。
+export function findFreeSpot(canvas, w, h, kinds = ["photo", "slot", "card", "text"]) {
+  const rects = canvas
+    .getObjects()
+    .filter((o) => kinds.includes(o.kind))
+    .map((o) => {
+      const ow = (o.width ?? 0) * (o.scaleX ?? 1);
+      const oh = (o.height ?? 0) * (o.scaleY ?? 1);
+      const oc = o.originX === "center";
+      return {
+        cx: oc ? o.left : o.left + ow / 2,
+        cy: o.originY === "center" ? o.top : o.top + oh / 2,
+        w: ow, h: oh,
+      };
+    });
+  const clash = (cx, cy) =>
+    rects.some(
+      (r) =>
+        Math.abs(cx - r.cx) < (w + r.w) / 2 + 36 &&
+        Math.abs(cy - r.cy) < (h + r.h) / 2 + 36
+    );
+  const step = 120; // 网格步长 ~1/7 页宽，6 圈覆盖整页
+  for (let ring = 0; ring <= 6; ring++) {
+    for (let dx = -ring; dx <= ring; dx++) {
+      for (let dy = -ring; dy <= ring; dy++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue; // 只走本圈
+        const cx = PAGE_W / 2 + dx * step;
+        const cy = PAGE_H / 2 + dy * step;
+        if (cx - w / 2 < 16 || cx + w / 2 > PAGE_W - 16) continue;
+        if (cy - h / 2 < 16 || cy + h / 2 > PAGE_H - 16) continue;
+        if (!clash(cx, cy)) return { x: cx, y: cy };
+      }
+    }
+  }
+  return null;
+}
+
 export async function addPhotoObject(canvas, src, photoId, slotOverride = null) {
   const img = await fabric.FabricImage.fromURL(src);
   const slot = slotOverride ?? nextEmptySlotIndex(canvas);
@@ -373,35 +413,12 @@ export async function addPhotoObject(canvas, src, photoId, slotOverride = null) 
       px = Math.min(Math.max(slot.freeAt.x, w / 2 + 16), PAGE_W - w / 2 - 16);
       py = Math.min(Math.max(slot.freeAt.y, h / 2 + 16), PAGE_H - h / 2 - 16);
     } else {
-      const spots = [
-        [0.62, 0.3], [0.3, 0.62], [0.72, 0.62], [0.25, 0.28], [0.55, 0.85],
-      ];
-      const rects = canvas
-        .getObjects()
-        .filter((o) => o.kind === "photo" || o.kind === "slot" || o.kind === "card")
-        .map((o) => {
-          const ow = (o.width ?? 0) * (o.scaleX ?? 1);
-          const oh = (o.height ?? 0) * (o.scaleY ?? 1);
-          const oc = o.originX === "center";
-          return {
-            cx: oc ? o.left : o.left + ow / 2,
-            cy: (o.originY === "center" ? o.top : o.top + oh / 2),
-            w: ow, h: oh,
-          };
-        });
-      let found = false;
-      for (const [fx, fy] of spots) {
-        const cx = PAGE_W * fx;
-        const cy = PAGE_H * fy;
-        const clash = rects.some(
-          (r) =>
-            Math.abs(cx - r.cx) < (w + r.w) / 2 + 36 &&
-            Math.abs(cy - r.cy) < (h + r.h) / 2 + 36
-        );
-        if (!clash) { px = cx; py = cy; found = true; break; }
-      }
-      if (!found) {
-        // 全部撞车：贴着最后一张「照片」右下角外 18% 拍立得叠放——
+      const spot = findFreeSpot(canvas, w, h);
+      if (spot) {
+        px = spot.x;
+        py = spot.y;
+      } else {
+        // 全页占满：贴着最后一张「照片」右下角外 18% 拍立得叠放——
         // 不能贴卡（rects 含 card），贴完会叠回另一张卡上；无照片时放页中心（可拖走）
         const photos = canvas.getObjects().filter((o) => o.kind === "photo");
         const last = photos[photos.length - 1];

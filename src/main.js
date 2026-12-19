@@ -4,7 +4,7 @@
 import * as fabric from "fabric";
 import { PAGE_W, PAGE_H, makeTextures } from "./textures.js";
 import { STICKERS, DECOR_IDS } from "./stickers.js";
-import { TEMPLATES, applyTemplate, addPhotoObject, slotPlaceholdersFrom } from "./templates.js";
+import { TEMPLATES, applyTemplate, addPhotoObject, findFreeSpot, slotPlaceholdersFrom } from "./templates.js";
 import { exportPageImage, download } from "./exporter.js";
 import { jsPDF } from "jspdf";
 import { addPhotoFile, deletePhoto, getPhotoMids, loadLibrary, saveLibrary } from "./photostore.js";
@@ -123,6 +123,7 @@ const I18N = {
     selHintText: "Double-click to edit the text",
     selHintTabs: "Drag tabs to reorder pages",
     selHintSticker: "Drop to stick it right there",
+    selHintTextDrag: "Drop here to start writing",
     saveTpl: "Save as template",
     toastTplSaved: "Saved — find it under the built-in templates",
     toastTplApplied: "Your template applied",
@@ -133,7 +134,16 @@ const I18N = {
     hMotion: "Motion",
     mNone: "Off", mFloat: "Float", mSway: "Sway", mGlow: "Glow",
     coachMotion: "Stickers can move — try Float, Sway or Glow. Click anywhere to continue",
-    coachBold: "Make this text bold — click again to undo. Click anywhere to continue",
+    coachBold: "Text styles live here — swap fonts, flip light/dark, or bold. Click anywhere to continue",
+    toastCoachReset: "Guides reset — they'll show up again on your next actions",
+    setTabGeneral: "General", setTabAI: "AI Auto-annotate", setTabGuide: "How-to",
+    btnCoachReset: "Replay first-time guides",
+    guidePhotos: "Photos: click a thumbnail to fill the next slot, or drag one onto the canvas to place it anywhere",
+    guideCrop: "Crop: drag inside a selected photo to reframe, hold Cmd/Ctrl and drag to move it, double-click to swap",
+    guideText: "Text: double-click to rewrite; drag a text button onto the canvas to place it",
+    guideSticker: "Stickers: drag to place; select one to add motion (float / sway / glow)",
+    guideTabs: "Page tabs: drag a tab to reorder pages",
+    guideCoach: "First-time tips pop up as a spotlight right on the spot — click anywhere to continue",
     coachPhotos: "Photos auto-fill the dashed slots. Click a thumbnail to place another, or drag it onto the page",
     coachTextEdit: "Double-click to rewrite the text",
     btnBold: "Bold", btnUnbold: "Unbold",
@@ -198,6 +208,7 @@ const I18N = {
     selHintText: "双击文字可编辑内容",
     selHintTabs: "拖动页签可调整页序",
     selHintSticker: "松手把贴纸贴在落点",
+    selHintTextDrag: "松手在这里写字",
     saveTpl: "存为模板",
     toastTplSaved: "已存进我的模板——在内置模板下方",
     toastTplApplied: "已套用你的模板",
@@ -208,7 +219,16 @@ const I18N = {
     hMotion: "微动",
     mNone: "无", mFloat: "浮动", mSway: "摇摆", mGlow: "呼吸",
     coachMotion: "贴纸可以动起来——试试浮动 / 摇摆 / 呼吸。点击任意处继续",
-    coachBold: "点这里给文字加粗，再点一次取消。点击任意处继续",
+    coachBold: "文字样式都在这里——换字体、调深浅、加粗。点击任意处继续",
+    toastCoachReset: "引导已重置——下次操作时会重新出现",
+    setTabGeneral: "通用", setTabAI: "AI 自动标注", setTabGuide: "使用说明",
+    btnCoachReset: "重看新手引导",
+    guidePhotos: "照片：点左栏缩略图自动填槽；拖到画布任意位置散放",
+    guideCrop: "裁切：选中槽内照片，拖动调整裁切区域，Cmd/Ctrl 拖动移动照片，双击换图",
+    guideText: "文字：双击改写内容；文字按钮可拖到画布指定位置",
+    guideSticker: "贴纸：拖到画布任意位置；选中后可加微动（浮动 / 摇摆 / 呼吸）",
+    guideTabs: "页签：拖动顶部页签可重排页顺序",
+    guideCoach: "首次使用会在对应位置弹出聚光灯提示，点击任意处继续",
     coachPhotos: "照片会自动填进虚线框；点库里的图再放一张，或直接拖到画布任意位置",
     coachTextEdit: "双击文字即可改写内容",
     btnBold: "加粗", btnUnbold: "去加粗",
@@ -294,6 +314,10 @@ function applyI18n() {
   $("license-state").textContent = t("licenseTrial");
   $("btn-license-unlock").textContent = t("setUnlock");
   $("btn-settings-close").textContent = t("setClose");
+  // 设置弹窗 tab 与使用说明条目（modal 区域不在 aside 通用扫描内）
+  document.querySelectorAll("#modal-settings [data-i18n]").forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
   $("btn-lang-en").classList.toggle("active", lang === "en");
   $("btn-lang-zh").classList.toggle("active", lang === "zh");
   $("photo-hint").textContent = t("photoHint");
@@ -1110,18 +1134,22 @@ function slotAtPoint(clientX, clientY) {
 
 const stageEl = document.querySelector(".stage");
 let dragDepth = 0;
-let dragKind = null; // 正在拖什么：file（文件/库照片）/ sticker（右栏贴纸）——悬停提示按此分流
+let dragKind = null; // 正在拖什么：file（文件/库照片）/ sticker（右栏贴纸）/ text（文字按钮）——悬停提示按此分流
+const dragTypeOf = (dt) =>
+  dt?.types?.includes("application/x-pageful-text") ? "text"
+    : dt?.types?.includes("application/x-pageful-sticker") ? "sticker"
+    : "file";
 window.addEventListener("dragenter", (e) => {
   e.preventDefault();
   dragDepth++;
-  dragKind = e.dataTransfer?.types?.includes("application/x-pageful-sticker") ? "sticker" : "file";
+  dragKind = dragTypeOf(e.dataTransfer);
   stageEl?.classList.add("dragging");
-  refreshHint(); // 拖动悬停：底部提示讲清松手后的结果（贴纸贴落点 / 文件有槽入槽无槽散放）
+  refreshHint(); // 拖动悬停：底部提示讲清松手后的结果（贴纸贴落点 / 文字写落点 / 文件有槽入槽无槽散放）
 });
 window.addEventListener("dragover", (e) => {
   e.preventDefault();
   // dragenter 可能漏（子元素间跳转），dragover 每帧都来——兜底刷新拖动类型
-  dragKind = e.dataTransfer?.types?.includes("application/x-pageful-sticker") ? "sticker" : "file";
+  dragKind = dragTypeOf(e.dataTransfer);
 });
 window.addEventListener("dragleave", () => {
   if (--dragDepth <= 0) {
@@ -1158,6 +1186,12 @@ window.addEventListener("drop", async (e) => {
   const stickerId = e.dataTransfer?.getData("application/x-pageful-sticker");
   if (stickerId && !files.length) {
     await addStickerObject(stickerId, at);
+    return;
+  }
+  // 拖的是左栏文字按钮：落在松手点开始写（与贴纸同语法）
+  const textKind = e.dataTransfer?.getData("application/x-pageful-text");
+  if (textKind && !files.length) {
+    addText(textKind, at);
     return;
   }
   if (!files.some((f) => f.type?.startsWith("image/"))) return;
@@ -1238,12 +1272,12 @@ let zhFont = "kuai";
 // 组合栈：英文在前中文在后（generic cursive 只留栈尾，避免它截胡中文 fallback）
 const currentStack = () => `${EN_FONTS[enFont]}, ${ZH_FONTS[zhFont]}, cursive`;
 
-function addText(kind) {
+function addText(kind, at = null) {
   playSfx("scribble"); // 落笔：加字起写
   let obj;
   if (kind === "title") {
     obj = new fabric.IText("BIG TITLE", {
-      left: PAGE_W / 2, top: 200, originX: "center",
+      left: PAGE_W / 2, top: PAGE_H / 2, originX: "center",
       fontFamily: currentStack(), fontWeight: "700", fontSize: 88, fill: "#4a4238",
       kind: "text",
     });
@@ -1281,6 +1315,34 @@ function addText(kind) {
       kind: "text",
     });
   }
+  // 落点在 add 之前算——findFreeSpot 避让画布已有对象，别把自己算进去撞自己。
+  // 拖放语义松手点即落点（钳制不越页缘）；点击语义中心锚定扩散找空位——
+  // 不叠罗汉（旧版 5 种文字全落正中，连点全叠一起）
+  if (at) {
+    obj.set({
+      left: Math.min(Math.max(at.x, obj.width / 2 + 16), PAGE_W - obj.width / 2 - 16),
+      top: Math.min(Math.max(at.y, obj.height / 2 + 16), PAGE_H - obj.height / 2 - 16),
+    });
+  } else {
+    // 三层退化：全避让（干净空位）→ 只避文字（大槽页面允许压槽）→ 贴最后文字下方堆叠
+    const w = obj.width;
+    const h = obj.height;
+    const spot = findFreeSpot(canvas, w, h) ?? findFreeSpot(canvas, w, h, ["text"]);
+    if (spot) {
+      obj.set({ left: spot.x, top: spot.y });
+    } else {
+      const texts = canvas.getObjects().filter((o) => o.isType?.("i-text"));
+      const last = texts[texts.length - 1];
+      if (last) {
+        const lh = last.height;
+        const lcy = last.originY === "center" ? last.top : last.top + lh / 2;
+        obj.set({
+          left: PAGE_W / 2,
+          top: Math.min(PAGE_H - h / 2 - 16, lcy + lh / 2 + h / 2 + 24),
+        });
+      }
+    }
+  }
   canvas.add(obj);
   obj.setCoords(); // 引导挖洞要用 getBoundingRect，coords 就绪后再算
   canvas.setActiveObject(obj);
@@ -1295,6 +1357,20 @@ document.getElementById("btn-date").onclick = () => addText("date");
 document.getElementById("btn-quote").onclick = () => addText("quote");
 document.getElementById("btn-highlight").onclick = () => addText("highlight");
 document.getElementById("btn-check").onclick = () => addText("check");
+
+// 文字按钮可拖到画布松手落点（与贴纸/库照片同语法：专用 MIME 分流）
+const TEXT_KINDS = {
+  "btn-title": "title", "btn-note": "note", "btn-date": "date",
+  "btn-quote": "quote", "btn-highlight": "highlight", "btn-check": "check",
+};
+Object.entries(TEXT_KINDS).forEach(([id, kind]) => {
+  const b = document.getElementById(id);
+  b.draggable = true;
+  b.addEventListener("dragstart", (e) => {
+    e.dataTransfer.setData("application/x-pageful-text", kind);
+    e.dataTransfer.effectAllowed = "copy";
+  });
+});
 
 // 通用按钮轻点音：没有专属音效（贴纸/照片/撕纸/翻页）的小按钮统一接 paper-click
 ["btn-ink", "btn-up", "btn-down", "btn-front", "btn-back", "btn-undo", "btn-redo", "btn-auto", "btn-settings", "btn-lang-en", "btn-lang-zh", "btn-export"].forEach((id) => {
@@ -1434,7 +1510,7 @@ function coachPlace() {
   coachHole.style.top = `${r.top - pad}px`;
   coachHole.style.width = `${r.width + pad * 2}px`;
   coachHole.style.height = `${r.height + pad * 2}px`;
-  coachTip.textContent = t(coachTip.dataset.key ?? "").replace("{mod}", isMac ? "⌥" : "Ctrl");
+  coachTip.textContent = t(coachTip.dataset.key ?? "").replace("{mod}", isMac ? "⌘" : "Ctrl");
   // 气泡默认贴洞左侧垂直居中；洞靠屏幕左缘（照片库引导）时左空间放不下——
   // 翻转到洞下方左对齐，钳制视口内（曾实锤：气泡定位到屏幕外，用户看到蒙版却没说明）
   if (r.left >= 260) {
@@ -1521,7 +1597,8 @@ function updateBoldBtn() {
   const btn = document.getElementById("btn-bold");
   btn.disabled = !ao?.isType?.("i-text");
   if (!btn.disabled) {
-    coachShow("bold", btn, "coachBold");
+    // 首次选中文字：圈住「字体两行 + 浅色/加粗」整组（浅色加粗已挪到字体下面，一次讲完三件事）
+    coachShow("bold", document.getElementById("text-style-group"), "coachBold");
     btn.textContent = Number(ao.fontWeight ?? 400) >= 600 ? t("btnUnbold") : t("btnBold");
   }
 }
@@ -1543,6 +1620,7 @@ function refreshHint() {
   const el = document.getElementById("sel-hint");
   const ao = getActive();
   const key = dragKind === "sticker" ? "selHintSticker"
+    : dragKind === "text" ? "selHintTextDrag"
     : dragDepth > 0 ? "selHintDrag"
     : pendingSlot ? "selHintPending"
     : libHovered ? "selHintLib"
@@ -2131,6 +2209,19 @@ function openSettings() {
 document.getElementById("btn-settings").onclick = openSettings;
 document.getElementById("btn-settings-close").onclick = () => settingsModal.classList.remove("show");
 settingsModal.onclick = (e) => { if (e.target === settingsModal) settingsModal.classList.remove("show"); };
+
+// 设置弹窗分 tab：通用 / AI 自动标注 / 使用说明
+document.querySelectorAll("#modal-settings .set-tab").forEach((tb) => {
+  tb.onclick = () => {
+    document.querySelectorAll("#modal-settings .set-tab").forEach((x) => x.classList.toggle("active", x === tb));
+    document.querySelectorAll("#modal-settings .set-pane").forEach((p) => (p.hidden = p.id !== `set-pane-${tb.dataset.tab}`));
+  };
+});
+// 重看新手引导：清掉所有「已学会」记账，下次对应操作时聚光灯重新弹出
+document.getElementById("btn-coach-reset").onclick = () => {
+  Object.keys(localStorage).filter((k) => k.startsWith("shibook:coached:")).forEach((k) => localStorage.removeItem(k));
+  toast(t("toastCoachReset"));
+};
 // 语言切换：就地换词典重渲染（弹窗保持打开），偏好存 localStorage、URL 同步不触发重载
 function setLang(next) {
   if (lang === next) return;
