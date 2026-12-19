@@ -276,6 +276,25 @@ const MINI_GRID = `<svg class="tpl-thumb" viewBox="0 0 66 94" xmlns="http://www.
   <rect x="37" y="55" width="24" height="32" rx="2" fill="none" stroke="#b5a488" stroke-width="1.5" stroke-dasharray="4 3" transform="rotate(-1.5 49 71)"/>
 </svg>`;
 
+async function tplEnding(canvas) {
+  // 结尾页：与封面呼应的收束版式——大标题 + 单照片槽 + 收尾徽章，留白多、情绪落定
+  addTitle(canvas, "the end", { x: PAGE_W / 2, y: 180, size: 104 });
+  addTitle(canvas, "thanks for flipping through", { x: PAGE_W / 2, y: 268, size: 44 });
+  canvas.add(slotRect({ x: 175, y: 340, w: 524, h: 460, tilt: 1.5, slotIndex: 0 }));
+  canvas.add(slotHint({ x: 175, y: 340, w: 524, h: 460, tilt: 1.5, slotIndex: 0 }));
+  addDateBadge(canvas, "· SEE YOU NEXT TIME ·", { x: PAGE_W / 2, y: 940 });
+  await addTape(canvas, TAPE_URLS.date, { x: PAGE_W / 2, y: 120, angle: 3, scale: 1 });
+  await addTape(canvas, TAPE_URLS.blue, { x: 660, y: 1050, angle: 38, scale: 0.75 });
+}
+
+const MINI_ENDING = `<svg class="tpl-thumb" viewBox="0 0 66 94" xmlns="http://www.w3.org/2000/svg">
+  <rect x="16" y="12" width="34" height="6" rx="3" fill="#4a4238" opacity="0.7"/>
+  <rect x="22" y="22" width="22" height="3" rx="1.5" fill="#8a7f6f" opacity="0.8"/>
+  <rect x="12" y="32" width="42" height="38" rx="2" fill="none" stroke="#b5a488" stroke-width="1.6" stroke-dasharray="4 3"/>
+  <rect x="20" y="80" width="26" height="3" rx="1.5" fill="#c25e5e"/>
+  <circle cx="52" cy="82" r="2" fill="#c25e5e" opacity="0.6"/>
+</svg>`;
+
 export const TEMPLATES = [
   { id: "cover", label: { en: "Cover", zh: "封面" }, mini: MINI_COVER, apply: tplCover },
   { id: "timeline", label: { en: "Timeline", zh: "时光轴" }, mini: MINI_TIMELINE, apply: tplTimeline },
@@ -283,6 +302,7 @@ export const TEMPLATES = [
   { id: "polaroid", label: { en: "Polaroids", zh: "拍立得" }, mini: MINI_POLAROID, apply: tplPolaroid },
   { id: "journal", label: { en: "Journal", zh: "日记页" }, mini: MINI_JOURNAL, apply: tplJournal },
   { id: "grid", label: { en: "Grid 2×2", zh: "四宫格" }, mini: MINI_GRID, apply: tplGrid },
+  { id: "ending", label: { en: "Ending", zh: "结尾页" }, mini: MINI_ENDING, apply: tplEnding },
 ];
 
 export async function applyTemplate(canvas, tplId, bgDataUrl) {
