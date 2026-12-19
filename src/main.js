@@ -1391,11 +1391,24 @@ function motionLoop(ms) {
 }
 requestAnimationFrame(motionLoop);
 
+// 首用引导：只给「随上下文显形」的功能晃两下——微动行随贴纸选中出现、加粗随文字
+// 选中解锁，不选中根本看不见，第一次晃动勾住注意力；常驻按钮不晃（底部提示栏已覆盖）。
+// localStorage 记账，只晃一次
+function pulseOnce(key, el) {
+  if (!el || localStorage.getItem(`shibook:pulsed:${key}`)) return;
+  localStorage.setItem(`shibook:pulsed:${key}`, "1");
+  el.classList.remove("hint-pulse");
+  void el.offsetWidth; // 强制重排，动画可重启
+  el.classList.add("hint-pulse");
+  el.addEventListener("animationend", () => el.classList.remove("hint-pulse"), { once: true });
+}
+
 function updateMotionBtns() {
   const ao = getActive();
   const row = document.getElementById("motion-row");
   row.hidden = ao?.kind !== "sticker";
   if (row.hidden) return;
+  pulseOnce("motion", row);
   for (const m of ["none", "float", "sway", "glow"]) {
     document.getElementById(`motion-${m}`).classList.toggle("active", (ao.motion ?? "none") === m);
   }
@@ -1424,6 +1437,7 @@ function updateBoldBtn() {
   const btn = document.getElementById("btn-bold");
   btn.disabled = !ao?.isType?.("i-text");
   if (!btn.disabled) {
+    pulseOnce("bold", btn);
     btn.textContent = Number(ao.fontWeight ?? 400) >= 600 ? t("btnUnbold") : t("btnBold");
   }
 }

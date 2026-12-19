@@ -486,6 +486,32 @@ await page.waitForFunction(
   stBase, { timeout: 8000, polling: 250 }
 );
 
+// 5.5155 首用引导：清记账 → 选中贴纸 → motion-row 晃（hint-pulse）+ localStorage 记账；
+// 动画结束自动摘 class；再选（已记账）不再晃
+const pulseInfo = await page.evaluate(async () => {
+  localStorage.removeItem("shibook:pulsed:motion");
+  const c = window.__shibook.canvas;
+  const s = c.getObjects().find((o) => o.kind === "sticker");
+  if (!s) return { why: "no sticker" };
+  c.setActiveObject(s);
+  await new Promise((r) => setTimeout(r, 120));
+  const row = document.getElementById("motion-row");
+  const firstShown = !row.hidden && row.classList.contains("hint-pulse");
+  const marked = localStorage.getItem("shibook:pulsed:motion") === "1";
+  await new Promise((r) => setTimeout(r, 1200)); // .5s × 2 轮动画播完
+  const cleaned = !row.classList.contains("hint-pulse");
+  c.discardActiveObject();
+  await new Promise((r) => setTimeout(r, 80));
+  c.setActiveObject(s);
+  await new Promise((r) => setTimeout(r, 120));
+  const again = row.classList.contains("hint-pulse");
+  c.discardActiveObject();
+  return { firstShown, marked, cleaned, again };
+});
+check("first-use pulse: motion-row wiggles once then never again",
+  pulseInfo.firstShown === true && pulseInfo.marked === true && pulseInfo.cleaned === true && pulseInfo.again === false,
+  JSON.stringify(pulseInfo));
+
 // 5.517 加粗开关：选中标题（预设 700）→ 切 400 → 再切回 700
 const boldInfo = await page.evaluate(() => {
   const c = window.__shibook.canvas;

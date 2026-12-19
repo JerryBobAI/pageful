@@ -154,8 +154,8 @@
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 6px;
-    /* 素材区上限：超出 4 行滚动，不让单个区块把整栏撑爆 */
-    max-height: 274px;
+    /* 素材区上限：3 行滚动（64px 格 ×3 + gap ×2），不让单个区块把整栏撑爆 */
+    max-height: 204px;
     overflow-y: auto;
   }
   .photo-lib img {
@@ -210,7 +210,11 @@
     overflow-y: auto;
   }
   .bg-grid { max-height: 112px; }
-  .tpl-grid { grid-template-columns: repeat(3, 1fr); }
+  .tpl-grid {
+    grid-template-columns: repeat(3, 1fr);
+    /* 模板卡 2 行滚动：svg 54 宽→77 高 + label + padding ≈ 107px/行 */
+    max-height: 223px;
+  }
   .sticker-grid button, .bg-grid button, .tpl-grid button {
     border: 1px solid var(--line);
     background: #fff;
@@ -246,6 +250,13 @@
 
   .obj-actions { display: flex; gap: 6px; }
   .obj-actions .btn { flex: 1; padding: 6px 4px; font-size: 13px; }
+  @keyframes hint-pulse {
+    /* 首用引导（pulseOnce）：左右轻晃两轮 + 品牌色勾边闪，勾住「功能在此」的注意力 */
+    0%, 100% { transform: translateX(0); box-shadow: 0 0 0 0 rgba(194,94,94,0); }
+    25%, 75% { transform: translateX(-3px); box-shadow: 0 0 0 3px rgba(194,94,94,0.4); }
+    50% { transform: translateX(3px); box-shadow: 0 0 0 3px rgba(194,94,94,0.4); }
+  }
+  .hint-pulse { animation: hint-pulse .5s ease-in-out 2; border-radius: 8px; }
 
   /* 文字样式按钮：左侧小示意图标（效果示意而非通用 icon），文案去「＋」 */
   .txt-btn {
