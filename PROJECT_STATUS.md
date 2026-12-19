@@ -11,7 +11,7 @@ MVP 已完成并通过 headless 冒烟（2026-12-16，26/26 PASS）。决策记�
 - **产品名**：**Pageful**（2026-12-16 用户从 Pageful/Keptbook/Petalbook/Shibook 沿用中选定；logo 主名统一 Pageful，副标题 "photos to a keepsake book"——用户嫌 "turn photos into..." 啰嗦砍掉动词；zh 副标题「把照片做成手帐纪念册」）
 - **面板**：双栏布局——左栏页面级（照片/Auto layout/模板/纸纹），右栏元素级（贴纸/文字/选中对象）；模板按钮带 mini 示意图 + 标题下小字「换模板会重做本页」；**文字样式按钮带示意 icon**（A/铅笔/日历/引号/荧光条/清单勾，文案去「＋」）；**素材区滚动上限**：贴纸 4 行 / 照片库 4 行 / 纸纹 2 行
 - **手写字体**：4 个 swatch（默认楷体栈 / **马善政楷书** / **志莽行书** / **龙藏**，后三个 Google Fonts 中文手写体按需切片）——拉丁走 Caveat，中文走所选手写体；点击应用：有选中文字改选中，无选中设为新增默认
-- **手写字体**：**两行选择器**——EN 行（Caveat 默认/Patrick Hand/Gochi Hand）+ 中文行（快乐体默认/马善政楷书/志莽行书/龙藏），自由组合成字体栈 `EN, ZH, cursive`（拉丁命中英文、中文命中中文字体；楷体非手写已按用户裁决移除）
+- **手写字体**：**两行选择器**——EN 行（Caveat 默认/Patrick Hand/Gochi Hand）+ 中文行（快乐体默认/马善政楷书/志莽行书/龙藏），自由组合成字体栈 `EN, ZH, cursive`（拉丁命中英文、中文命中中文字体；楷体非手写已按用户裁决移除）；**中文字体切片坑（2026-12-19 用户实测「选中文字改中文字体不生效」）**：Google Fonts 中文手写体按 unicode-range 按需切片，`fonts.load(font)` 不带 text 只加载默认 latin 切片，canvas 字符又不触发 DOM 字体加载链路——切片永远不来，canvas 一直 fallback 系统字体；EN 字体仅一个 latin 切片所以「改英文直接生效」。修法 `ensureTextFont(text)`：load 带上实际文本（按 text 匹配切片）+ 栈内 EN/ZH 两个 family 都过一遍 + 就绪后 requestRenderAll；接线 swatch 点击与 `text:changed`（打字进画布的字符同样不触发加载）。探针环境 fonts.googleapis.com 不通（facesCount=0）无法端到端验证，待用户实测；根治方向=中文字体子集自托管（用户环境 CDN 不稳）
 - **动效+音效**（手绘感）：入场动效 `animatePlace`（easeOutBack 拍上回弹+微角度摇摆+淡入；非中心原点只淡入摇摆；槽位错峰 50ms 浮现）+ **8 条 Stable Audio 本机生成纸质 sfx**（贴纸拍上 slap/照片落槽 drop/翻页 turn/撕纸删除 tear/写字沙沙 scribble/按钮轻点 click/**拖动滑移 slide（loop 循环）**/**库照片剥离 peel**，候选频谱画像挑选：lf<150Hz 轰鸣检测+attack 瞬态对比+loop 平稳性（能量变异系数+突变窗）；mp3 mono 96k 共 ~120KB）+ WebAudio 播放器（惰性解码缓存、首次手势 resume、60ms 去重、失败静默、**截播 duration**——打字 tick 复用长沙沙前 250ms、**循环 start/stop**——拖动起停）——**接线**：贴纸 slap、照片 drop、页签 turn、**加页 turn（点击瞬间播，放 switchPage 尾部会落在 applyTemplate 之后迟到）**、页面元素删除 tear、库照片删除 peel（与页面撕下区分）、加字+双击进编辑态（`text:editing:entered`）+**打字内容变化（`text:changed` 每键短划 0.15 音量）** scribble、**拖画布元素+拖页签 slide loop（object:moving 真动才响、mouse:up/dragend 停）**、通用小按钮 click（音量 0.18）；**动画与撤销/存档的时序**：`pushHistoryNow` 动画中不入栈（收尾推终态）、`settleAnims()` 切页/撤销前等动画收尾（必须在改 `current` 前调，否则写错页键）、`restoring` 锁防恢复并发、`placeGen` 代际作废残余 rAF
 - **模板**：6 个——cover / timeline / collage / polaroid / journal / grid，照片自动 cover-crop 入槽（cropX/Y 裁左上，右下裁走 width/height=裁切窗口——fabric v6 只认 cropX/cropY，cropX2/Y2 是无效属性，曾致照片右下残余溢出）；**槽内照片拖动=平移裁切窗**（拨底片：框钉回原位、图片内容跟手，倾角旋转补偿+钳制不拖出空白；实现走拦 `object:moving` 反推 fabric 绝对定位位移——不锁 lockMovement，历史/存档/slide 音效全由既有接线免费复用；**⌘/Ctrl 按住拖动=移动整张照片**（修饰键是移动的唯一入口；fabric 多选键 shiftKey/centeredKey altKey 均不冲突；光标随修饰键 grab↔move 即时切换，blur 兜底 keyup 丢失）；**底部状态栏中间常驻操作提示**（`#sel-hint` 居中，2026-12-19 用户裁决撤掉一次性 toast 且不放右栏「没人看」；按优先级重算 `refreshHint`：**拖文件悬停**（松手结果：落点有槽入槽/无槽散放）> **待填槽**（点库图填高亮框 / 双击空槽从外面导图）> **照片库 hover**（点击落画布中央、或直接拖到想要的空位；先点槽再点图则填槽——「上传只进库」后怎么上页的疑惑就在这解）> **选中槽内照片**（拖动调裁切 / ⌘ 移动 / 双击换图，`{mod}` 按平台替换）> **选中文字**（双击编辑，编辑态收起/退出恢复）> **hover 页签**（拖动重排），无匹配即隐藏；`setPendingSlot` 统一赋值口同步提示；顺修 pendingSlot 残留——点到别处只清高亮不清槽，会让下次工具栏上传误判 autoAdd 直接占槽））；无空槽时拍立得散放
 - **交互**：点空槽弹文件选择、拖图片文件入画布按落点找槽；换模板/自动排布有内容先弹确认层；撤销/重做（⌘Z / ⇧⌘Z，每页独立 40 步栈）
@@ -57,9 +57,15 @@ MVP 已完成并通过 headless 冒烟（2026-12-16，26/26 PASS）。决策记�
 ## 本地运行
 
 ```bash
-cd ~/Workspace/Idea/pageful && npm run dev    # 开发
+cd ~/Workspace/Creation/pageful && npm run dev    # 开发
 npm run build && python3 -m http.server 4176 -d dist   # 产物预览
-node scripts/smoke.mjs                        # 冒烟（需 4176 端口 + /tmp/shibook-test-imgs）
+node scripts/smoke.mjs                        # 冒烟（需 8788 端口 + /tmp/shibook-test-imgs）
 ```
 
 **用户实测入口**：用户平时从 Personal OS 的本地运行入口启动本项目（独立端口，伺服同一份 `dist/`）——冒烟口 8788/4176 只是验证用。调试「用户说功能不对」先确认两点：用户跑的哪个入口、`dist/` 是否 `npm run build` 过（2026-12-19 槽内照片调裁切实锤：实现前用户测不到不是端口问题，是旧产物）。
+
+## 发布（2026-12-19 收编）
+
+- **部署形态**：独立 Worker path route（`wrangler.jsonc` routes `onemac.fun/tools/pageful*`，比主站 custom_domain 更具体的 pattern 接管；迭代只 deploy 本目录，不动 onemac 生产 worker）；`pageful.onemac.fun` 仅 301 保链；vite base 让产物落 `dist/tools/pageful/`。上线动作 `npx wrangler deploy`（本目录）
+- **one-mac 收编**：`sync-sites.sh pageful`（构建产物型：build → rsync `dist/tools/pageful/` 内层 → `public/tools/pageful/`——Vite base 前缀必须剥掉，整层 rsync 会双层嵌套）+ works 卡片（工具间，`repo` 链 GitHub）+ 中英档案页（works-en）+ sitemap 补录 + llms.txt 工具类条目；one-mac push 后 CF 自动构建
+- **GitHub**：JerryBobAI/pageful 公开仓库；README 含截图（docs/screenshot.png）+ 线上/档案页互链；工具页 index.html 带 meta/OG/canonical/jsonld（canonical 指 onemac.fun/tools/pageful/）
