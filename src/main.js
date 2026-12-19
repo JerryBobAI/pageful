@@ -1446,7 +1446,7 @@ const MOTION_SPEC = {
 };
 let motionLast = 0;
 function motionTick(ms) {
-  if (ms - motionLast < 33) return; // ~30fps
+  if (motionPaused || ms - motionLast < 33) return; // 拖动中挂起；~30fps
   motionLast = ms;
   let dirty = false;
   for (const o of canvas.getObjects()) {
@@ -1481,6 +1481,28 @@ function motionLoop(ms) {
   requestAnimationFrame(motionLoop);
 }
 requestAnimationFrame(motionLoop);
+
+// 拖动微动对象时挂起微动写入：motionTick 每帧把 top/angle/scale 拉回基准态，
+// 与 object:moving 的拖动写入打架——贴纸在「拖动位置」和「基准位置」间闪烁
+// （用户实测「拖动的时候一闪一闪」）。松手重记冻结位置为新基准：从当前位置
+// 起浮不跳回暂停前的相位，序列化也是所见即所得
+let motionPaused = false;
+canvas.on("mouse:down", (e) => {
+  if (MOTION_SPEC[e.target?.motion]) motionPaused = true;
+});
+canvas.on("mouse:up", () => {
+  if (!motionPaused) return;
+  motionPaused = false;
+  for (const o of canvas.getObjects()) {
+    if (!MOTION_SPEC[o.motion]) continue;
+    o.__mBase = {
+      top: o.top, angle: o.angle ?? 0,
+      sx: o.scaleX, sy: o.scaleY, op: o.opacity ?? 1,
+      phase: Math.random() * Math.PI * 2,
+    };
+  }
+  canvas.requestRenderAll();
+});
 
 // 聚光灯新手引导（2026-12-19 用户裁决：晃一下太快看不见，要浮层遮罩式）：全屏蒙版 +
 // 目标区挖洞高亮 + 文案气泡，点击蒙版/ESC 才算学会——此刻才记账，没点过就下次再弹。
