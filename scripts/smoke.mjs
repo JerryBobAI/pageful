@@ -38,6 +38,12 @@ await page.waitForFunction(
 check("cover template rendered (>=7 objects)", true,
   `${await page.evaluate(() => window.__shibook.canvas.getObjects().length)} objects`);
 
+// 引导蒙版会截获物理点击——主流程预置「已学会」记账；引导行为断言单独在 5.5155 清账重测
+await page.evaluate(() => {
+  localStorage.setItem("shibook:coached:motion", "1");
+  localStorage.setItem("shibook:coached:bold", "1");
+});
+
 await page.screenshot({ path: `${OUT}/01-cover.png`, fullPage: false });
 
 // 1.5 库空时点空槽 → 直接弹文件选择（分流：库无可填的图）
@@ -486,31 +492,50 @@ await page.waitForFunction(
   stBase, { timeout: 8000, polling: 250 }
 );
 
-// 5.5155 首用引导：清记账 → 选中贴纸 → motion-row 晃（hint-pulse）+ localStorage 记账；
-// 动画结束自动摘 class；再选（已记账）不再晃
-const pulseInfo = await page.evaluate(async () => {
-  localStorage.removeItem("shibook:pulsed:motion");
+// 5.5155 聚光灯新手引导：清记账 → 选贴纸 → #coach 蒙版弹出且挖洞盖住 motion-row +
+// 文案非空 → 点击蒙版消失 + 记账 → 再选不弹；选文字 → bold 引导弹 → 点击关 + 记账
+const coachInfo = await page.evaluate(async () => {
+  localStorage.removeItem("shibook:coached:motion");
+  localStorage.removeItem("shibook:coached:bold");
   const c = window.__shibook.canvas;
   const s = c.getObjects().find((o) => o.kind === "sticker");
   if (!s) return { why: "no sticker" };
+  const coach = document.getElementById("coach");
+  const hole = document.getElementById("coach-hole");
+  const tip = document.getElementById("coach-tip");
   c.setActiveObject(s);
-  await new Promise((r) => setTimeout(r, 120));
+  await new Promise((r) => setTimeout(r, 150));
+  const shown = !coach.hidden;
   const row = document.getElementById("motion-row");
-  const firstShown = !row.hidden && row.classList.contains("hint-pulse");
-  const marked = localStorage.getItem("shibook:pulsed:motion") === "1";
-  await new Promise((r) => setTimeout(r, 1200)); // .5s × 2 轮动画播完
-  const cleaned = !row.classList.contains("hint-pulse");
+  const hr = hole.getBoundingClientRect();
+  const rr = row.getBoundingClientRect();
+  const holeCovers = shown && hr.left <= rr.left + 2 && hr.right >= rr.right - 2
+    && hr.top <= rr.top + 2 && hr.bottom >= rr.bottom - 2;
+  const tipText = tip.textContent;
+  coach.click(); // 点击蒙版 = 学会
+  const dismissed = coach.hidden && localStorage.getItem("shibook:coached:motion") === "1";
   c.discardActiveObject();
   await new Promise((r) => setTimeout(r, 80));
   c.setActiveObject(s);
   await new Promise((r) => setTimeout(r, 120));
-  const again = row.classList.contains("hint-pulse");
+  const again = !coach.hidden; // 已记账不再弹
   c.discardActiveObject();
-  return { firstShown, marked, cleaned, again };
+  // bold 引导也测掉并关闭——不关会截获后续物理点击
+  localStorage.removeItem("shibook:coached:bold");
+  const txt = c.getObjects().find((o) => o.isType?.("i-text"));
+  c.setActiveObject(txt);
+  await new Promise((r) => setTimeout(r, 120));
+  const boldShown = !coach.hidden;
+  coach.click();
+  const boldMarked = coach.hidden && localStorage.getItem("shibook:coached:bold") === "1";
+  c.discardActiveObject();
+  return { shown, holeCovers, tipLen: tipText.length, dismissed, again, boldShown, boldMarked };
 });
-check("first-use pulse: motion-row wiggles once then never again",
-  pulseInfo.firstShown === true && pulseInfo.marked === true && pulseInfo.cleaned === true && pulseInfo.again === false,
-  JSON.stringify(pulseInfo));
+check("spotlight coach: target highlighted, click dismisses + marks, never again",
+  coachInfo.shown === true && coachInfo.holeCovers === true && coachInfo.tipLen > 6
+    && coachInfo.dismissed === true && coachInfo.again === false
+    && coachInfo.boldShown === true && coachInfo.boldMarked === true,
+  JSON.stringify(coachInfo));
 
 // 5.517 加粗开关：选中标题（预设 700）→ 切 400 → 再切回 700
 const boldInfo = await page.evaluate(() => {

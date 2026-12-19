@@ -132,6 +132,8 @@ const I18N = {
     delTplYes: "Remove",
     hMotion: "Motion",
     mNone: "Off", mFloat: "Float", mSway: "Sway", mGlow: "Glow",
+    coachMotion: "Stickers can move — try Float, Sway or Glow. Click anywhere to continue",
+    coachBold: "Make this text bold — click again to undo. Click anywhere to continue",
     btnBold: "Bold", btnUnbold: "Unbold",
     emptyTpl: "Nothing to save yet — arrange the page first",
     tplUser: "My template",
@@ -203,6 +205,8 @@ const I18N = {
     delTplYes: "删除",
     hMotion: "微动",
     mNone: "无", mFloat: "浮动", mSway: "摇摆", mGlow: "呼吸",
+    coachMotion: "贴纸可以动起来——试试浮动 / 摇摆 / 呼吸。点击任意处继续",
+    coachBold: "点这里给文字加粗，再点一次取消。点击任意处继续",
     btnBold: "加粗", btnUnbold: "去加粗",
     emptyTpl: "还没有内容可存——先编排页面",
     tplUser: "我的模板",
@@ -750,6 +754,7 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
+  coachHide(); // 引导蒙版开着时 ESC 也算学会
   const masks = [...document.querySelectorAll(".modal-mask.show")];
   if (masks.length) closeModal(masks[masks.length - 1]); // 最上层
 });
@@ -1391,24 +1396,50 @@ function motionLoop(ms) {
 }
 requestAnimationFrame(motionLoop);
 
-// 首用引导：只给「随上下文显形」的功能晃两下——微动行随贴纸选中出现、加粗随文字
-// 选中解锁，不选中根本看不见，第一次晃动勾住注意力；常驻按钮不晃（底部提示栏已覆盖）。
-// localStorage 记账，只晃一次
-function pulseOnce(key, el) {
-  if (!el || localStorage.getItem(`shibook:pulsed:${key}`)) return;
-  localStorage.setItem(`shibook:pulsed:${key}`, "1");
-  el.classList.remove("hint-pulse");
-  void el.offsetWidth; // 强制重排，动画可重启
-  el.classList.add("hint-pulse");
-  el.addEventListener("animationend", () => el.classList.remove("hint-pulse"), { once: true });
+// 聚光灯新手引导（2026-12-19 用户裁决：晃一下太快看不见，要浮层遮罩式）：全屏蒙版 +
+// 目标区挖洞高亮 + 文案气泡，点击蒙版/ESC 才算学会——此刻才记账，没点过就下次选中再弹。
+// 只引导「随上下文显形」的功能（微动行随贴纸选中出现、加粗随文字选中解锁），
+// 常驻按钮不弹（底部提示栏已覆盖）
+let coachKey = null;
+let coachEl = null;
+const coach = document.getElementById("coach");
+const coachHole = document.getElementById("coach-hole");
+const coachTip = document.getElementById("coach-tip");
+function coachPlace(el) {
+  const r = el.getBoundingClientRect();
+  const pad = 8;
+  coachHole.style.left = `${r.left - pad}px`;
+  coachHole.style.top = `${r.top - pad}px`;
+  coachHole.style.width = `${r.width + pad * 2}px`;
+  coachHole.style.height = `${r.height + pad * 2}px`;
+  coachTip.textContent = t(coachTip.dataset.key ?? "");
+  coachTip.style.top = `${r.top + r.height / 2}px`; // 配 CSS translateY(-50%) 垂直居中
+  coachTip.style.right = `${window.innerWidth - r.left + 12}px`; // 气泡贴洞左侧
 }
+function coachShow(key, el, tipKey) {
+  if (!el || el.hidden || localStorage.getItem(`shibook:coached:${key}`)) return;
+  coachKey = key;
+  coachEl = el;
+  coachTip.dataset.key = tipKey;
+  coachPlace(el);
+  coach.hidden = false;
+}
+function coachHide() {
+  if (coach.hidden) return;
+  if (coachKey) localStorage.setItem(`shibook:coached:${coachKey}`, "1");
+  coachKey = null;
+  coachEl = null;
+  coach.hidden = true;
+}
+coach.onclick = () => coachHide();
+window.addEventListener("resize", () => { if (!coach.hidden && coachEl) coachPlace(coachEl); });
 
 function updateMotionBtns() {
   const ao = getActive();
   const row = document.getElementById("motion-row");
   row.hidden = ao?.kind !== "sticker";
   if (row.hidden) return;
-  pulseOnce("motion", row);
+  coachShow("motion", row, "coachMotion");
   for (const m of ["none", "float", "sway", "glow"]) {
     document.getElementById(`motion-${m}`).classList.toggle("active", (ao.motion ?? "none") === m);
   }
@@ -1437,7 +1468,7 @@ function updateBoldBtn() {
   const btn = document.getElementById("btn-bold");
   btn.disabled = !ao?.isType?.("i-text");
   if (!btn.disabled) {
-    pulseOnce("bold", btn);
+    coachShow("bold", btn, "coachBold");
     btn.textContent = Number(ao.fontWeight ?? 400) >= 600 ? t("btnUnbold") : t("btnBold");
   }
 }
