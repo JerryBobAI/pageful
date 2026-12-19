@@ -447,8 +447,8 @@ const stInfo = await page.evaluate(async ({ cx, cy }) => {
     left: Math.round(s.left), top: Math.round(s.top),
   };
 }, { cx: stDrop.x, cy: stDrop.y });
-check("sticker drag drops at point, size normalized (~120px)",
-  stInfo.count === stBase + 1 && stInfo.maxSide > 0 && stInfo.maxSide <= 122 && Math.abs(stInfo.left - 405) < 40 && Math.abs(stInfo.top - 310) < 40,
+check("sticker drag drops at point, per-sticker size (tape px=140)",
+  stInfo.count === stBase + 1 && stInfo.maxSide > 0 && stInfo.maxSide <= 145 && Math.abs(stInfo.left - 405) < 40 && Math.abs(stInfo.top - 310) < 40,
   JSON.stringify(stInfo));
 
 // 5.516 微动：选中贴纸出四档按钮 → 浮动真的在动 + motion 随快照序列化 + 呼吸挂 shadow
@@ -524,7 +524,7 @@ const tplInfo = await page.evaluate((secret) => {
   const mine = JSON.parse(localStorage.getItem("shibook:user-tpls"))[0];
   const raw = mine.json;
   const j = JSON.parse(raw);
-  const allowed = new Set(["BIG TITLE", "write something…", "note here"]);
+  const allowed = new Set(["BIG TITLE", "write something…", "note here", "大标题", "写点什么…", "随手记一笔"]);
   const isText = (o) => ["itext", "textbox", "text"].includes(String(o.type ?? "").toLowerCase().replace(/[-_]/g, ""));
   const textObjs = j.objects.filter((o) => isText(o) && o.kind !== "slot-hint");
   return {
@@ -536,10 +536,12 @@ const tplInfo = await page.evaluate((secret) => {
     // 甄别计数：命中 0 说明 type 判断失配（fabric v6 输出 "IText"），断言盲区会假绿
     textCount: textObjs.length,
     textLeak: textObjs.some((o) => !allowed.has(o.text)),
+    // 中文隐私串（含汉字）必须脱敏成中文占位，不能出英文
+    zhPlaceholder: textObjs.some((o) => o.text === "随手记一笔" || o.text === "写点什么…" || o.text === "大标题"),
   };
 }, tplSecret);
-check("save page as sanitized template (no photo refs, no secrets, empty slots)",
-  tplPhotosBefore >= 2 && tplInfo.hasShot && !tplInfo.leakedIdbRef && !tplInfo.leakedSecret && tplInfo.tplPhotos === 0 && tplInfo.tplSlots >= 2 && tplInfo.textCount >= 1 && !tplInfo.textLeak,
+check("save page as sanitized template (no photo refs, no secrets, zh→zh placeholders, empty slots)",
+  tplPhotosBefore >= 2 && tplInfo.hasShot && !tplInfo.leakedIdbRef && !tplInfo.leakedSecret && tplInfo.tplPhotos === 0 && tplInfo.tplSlots >= 2 && tplInfo.textCount >= 1 && !tplInfo.textLeak && tplInfo.zhPlaceholder,
   JSON.stringify(tplInfo));
 await page.click(".tab-add");
 await page.waitForFunction(

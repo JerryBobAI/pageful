@@ -1162,16 +1162,16 @@ function nextEmptySlot(c) {
 // ── 贴纸 / 文字 / 背景 / 模板 ─────────────────────────────
 
 // 贴纸默认尺寸：面板宽 ~240px vs 画布 874px（比例 ~3.6:1），swatch 高 40-56px——
-// 放到画布上按最大边 120px 归一后与预览观感一致。此前统一 0.85：胶带 320×72 → 272px
-// 占页宽 31%，比预览大出好几倍（2026-12-19 用户实测「太大、跟预览差很多」）；
-// 上限 0.85 保住小贴纸（60px 星星之类）不被归一公式过度缩放
-const stickerFit = (im) => Math.min(0.85, 120 / Math.max(im.width, im.height));
+// 贴纸画布尺寸逐项定（stickers.js 每项 px = 画布最大边）：装饰主角（气球/拍立得框/彩旗）
+// 放大多些、小点缀（星星/音符/笑脸）接近面板预览稍大——统一归一公式无法兼顾两类，
+// 120px 曾让音符比预览大出 2 倍多（2026-12-19 用户截图反馈），改逐项 px
 
 async function addStickerObject(stickerId, at = null) {
   const s = STICKERS.find((x) => x.id === stickerId);
   if (!s) return null;
   const im = await fabric.FabricImage.fromURL(s.url);
-  const ds = stickerFit(im);
+  // 逐贴纸呈现比例（stickers.js 每项 px = 画布最大边）：装饰主角放大多些、小点缀接近预览
+  const ds = Math.min(0.85, (s.px ?? 120) / Math.max(im.width, im.height));
   im.set({
     left: at ? at.x : PAGE_W / 2, top: at ? at.y : PAGE_H / 2,
     originX: "center", originY: "center",
@@ -1632,9 +1632,15 @@ function sanitizeTplJSON(state) {
       // 文字甄别不能用 kind:"text"（模板自带文字无 kind 标记）也不能用 v5 的
       // type:"i-text"（fabric v6 序列化输出类名 "IText"——曾致脱敏从未命中、
       // 用户实测原文泄漏）。小写化宽松匹配三形态。
+      // 占位文案逐对象按内容语言选：含汉字→中文占位，否则英文占位——
+      // 中文页面脱敏不出英文占位（2026-12-19 用户裁决），混排页各自归位。
       const t = String(o.type ?? "").toLowerCase().replace(/[-_]/g, "");
       if ((t === "itext" || t === "textbox" || t === "text") && o.kind !== "slot-hint") {
-        o.text = o.fontSize >= 70 ? "BIG TITLE" : o.fontSize >= 44 ? "write something…" : "note here";
+        const zh = /[一-鿿]/.test(o.text ?? "");
+        const pool = zh
+          ? { big: "大标题", mid: "写点什么…", small: "随手记一笔" }
+          : { big: "BIG TITLE", mid: "write something…", small: "note here" };
+        o.text = o.fontSize >= 70 ? pool.big : o.fontSize >= 44 ? pool.mid : pool.small;
       }
       out.push(o);
     }
@@ -1871,8 +1877,8 @@ async function addDecor(stickerId, img) {
   if (!s) return;
   const decor = await fabric.FabricImage.fromURL(s.url);
   const { cx, cy, w, h } = photoBox(img);
-  // 尺寸归一化：拍立得 280×330、tape 300×48、star 120×120 量级悬殊，统一 scale 0.5 会让拍立得成巨块
-  const ds = Math.min(0.5, 140 / Math.max(decor.width, decor.height));
+  // 尺寸与手动添加同源（stickers.js 逐项 px）：auto 贴的胶带/星星和用户拖的完全一样大
+  const ds = Math.min(0.85, (s.px ?? 120) / Math.max(decor.width, decor.height));
   const dw = decor.width * ds;
   const dh = decor.height * ds;
   decor.set({
