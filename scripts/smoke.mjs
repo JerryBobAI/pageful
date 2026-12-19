@@ -752,13 +752,14 @@ const tplYes = await page.evaluate(() => document.getElementById("btn-cf-yes").t
 check("shared confirm modal shows template copy (no leftover)", tplH.includes("template") && tplYes.includes("Redo"), `${tplH} / ${tplYes}`);
 await page.click("#btn-cf-yes");
 // 页 0 原有 2 张照片，但 5.52 删过库中 photo-a 的 IndexedDB 记录（页面副本仍在）：
-// 复用时它被优雅跳过，photo-b 入槽并占掉 1 个槽对象 → 1 photo + 2 槽
+// 复用走页上图像源兜底（pagePhotoSrc，删库不删页上副本）→ 2 张全重填，
+// timeline 3 槽占 2 剩 1 空槽占位
 await page.waitForFunction(
-  () => window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length === 1 &&
-    window.__shibook.canvas.getObjects().filter((o) => o.kind === "slot").length === 2,
+  () => window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length === 2 &&
+    window.__shibook.canvas.getObjects().filter((o) => o.kind === "slot").length === 1,
   null, { timeout: 10000, polling: 250 }
 );
-check("template switch re-fills photos (deleted-library photo skipped)", true);
+check("template switch re-fills photos (deleted-library photo recovered)", true);
 
 // 5.6 自动排布：再传 2 张凑 4 张 → 一键铺满整本（规则式，无 AI KEY）
 await page.setInputFiles("#file-input", [

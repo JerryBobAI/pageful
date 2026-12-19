@@ -1488,7 +1488,12 @@ requestAnimationFrame(motionLoop);
 // 起浮不跳回暂停前的相位，序列化也是所见即所得
 let motionPaused = false;
 canvas.on("mouse:down", (e) => {
-  if (MOTION_SPEC[e.target?.motion]) motionPaused = true;
+  // 多选/框选拖动时 e.target 是 ActiveSelection（无 motion）——查组内成员，
+  // 否则拖组含浮动贴纸时微动照样写子对象位置、闪烁复发
+  const t = e.target;
+  const hit = MOTION_SPEC[t?.motion]
+    || (t?.isType?.("activeSelection") && t.getObjects().some((o) => MOTION_SPEC[o.motion]));
+  if (hit) motionPaused = true;
 });
 canvas.on("mouse:up", () => {
   if (!motionPaused) return;
@@ -1749,12 +1754,14 @@ function renderTemplateSwatches() {
     b.onclick = async () => {
       playSfx("click", { volume: 0.18 });
       if (!(await confirmRedoPage())) return;
-      // 重做本页但复用照片：按页面上位置排序，依次填进新模板空槽（无槽时散放，照片不丢）
-      const photoIds = canvas
+      // 重做本页但复用照片：按页面上位置排序，依次填进新模板空槽（无槽时散放，照片不丢）；
+      // 库源已删的照片用页上图像源兜底（与整本排布 ownSrcs 同款——删库不删页上副本）
+      const ownObjs = canvas
         .getObjects()
         .filter((o) => o.kind === "photo" && o.photoId)
-        .sort((a, b) => a.top - b.top || a.left - b.left)
-        .map((o) => o.photoId);
+        .sort((a, b) => a.top - b.top || a.left - b.left);
+      const ownSrcs = new Map(ownObjs.map((o) => [o.photoId, pagePhotoSrc(o)]));
+      const photoIds = ownObjs.map((o) => o.photoId);
       suppressHistory = true;
       await applyTemplate(canvas, tpl.id, textures.cream);
       // 空页换模板：槽位错峰浮现（50ms 间隔），元素像被逐个摆上去
@@ -1763,7 +1770,8 @@ function renderTemplateSwatches() {
       });
       for (const pid of photoIds) {
         const [mid] = await getPhotoMids([pid]);
-        if (mid) await addPhotoObject(canvas, mid.mid, pid);
+        const src = mid?.mid ?? ownSrcs.get(pid);
+        if (src) await addPhotoObject(canvas, src, pid);
       }
       suppressHistory = false;
       saveCurrentPage();
@@ -2033,6 +2041,24 @@ document.getElementById("btn-redo").onclick = () => redo();
 // ── 自动排布（规则式 / AI 增强）──────────────────────────
 
 // 照片几何（不用 getBoundingRect：coords 未就绪时返回 NaN，存档变 null 再加载即崩）
+// 页上照片的可复用图像源：库源可能已删（IndexedDB 记录清掉、blob URL 被 revoke），
+// getSrc() 拿到的失效 blob 会让 fromURL reject 掉整个重填循环——从已解码位图
+// canvas 化转 dataURL 最稳（crop 重填语义不变：重填走 addPhotoObject 重新居中裁）
+function pagePhotoSrc(o) {
+  const el = o.getElement?.();
+  try {
+    if (el instanceof HTMLCanvasElement) return el.toDataURL();
+    if (el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0) {
+      const cv = document.createElement("canvas");
+      cv.width = el.naturalWidth;
+      cv.height = el.naturalHeight;
+      cv.getContext("2d").drawImage(el, 0, 0);
+      return cv.toDataURL();
+    }
+  } catch {} // 位图不可读（跨域污染等）退回 getSrc
+  return o.getSrc?.() ?? o.src ?? "";
+}
+
 function photoBox(img) {
   const w = (img.width ?? 0) * (img.scaleX ?? 1);
   const h = (img.height ?? 0) * (img.scaleY ?? 1);
@@ -2181,7 +2207,7 @@ async function runAutoLayout(range = "all") {
     const ownObjs = canvas.getObjects().filter((o) => o.kind === "photo" && o.photoId);
     return {
       own: ownObjs.map((o) => o.photoId),
-      ownSrcs: new Map(ownObjs.map((o) => [o.photoId, o.getSrc?.() ?? o.src ?? ""])),
+      ownSrcs: new Map(ownObjs.map((o) => [o.photoId, pagePhotoSrc(o)])),
       pageSlots: canvas.getObjects().filter((o) => o.kind === "slot").length
         + ownObjs.filter((o) => (o.slotIndex ?? -1) >= 0).length,
     };
