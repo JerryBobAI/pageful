@@ -2153,7 +2153,8 @@ async function runAutoLayout(range = "all") {
   }
 
   const plan = range === "page"
-    ? planPages(orderedPhotos().map((l) => l.id), pages.length, current)
+    ? planPages(orderedPhotos().map((l) => l.id), pages.length, current,
+        canvas.getObjects().filter((o) => o.kind === "photo" && o.photoId).map((o) => o.photoId))
     : planPages(orderedPhotos().map((l) => l.id), pages.length);
   let captionSeq = 0;
   for (const { page, tpl, photoIds } of plan) {

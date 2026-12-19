@@ -413,23 +413,47 @@ export async function addPhotoObject(canvas, src, photoId, slotOverride = null) 
       px = Math.min(Math.max(slot.freeAt.x, w / 2 + 16), PAGE_W - w / 2 - 16);
       py = Math.min(Math.max(slot.freeAt.y, h / 2 + 16), PAGE_H - h / 2 - 16);
     } else {
-      const spot = findFreeSpot(canvas, w, h);
+      // 两层退化：全避让（干净空位）→ 只避照片（大槽页面上 420 照片横向必撞，
+      // 允许压槽/文字——散放必发生在无空槽时，压不到废槽）；仍无解走拍立得叠放
+      const spot = findFreeSpot(canvas, w, h) ?? findFreeSpot(canvas, w, h, ["photo"]);
       if (spot) {
         px = spot.x;
         py = spot.y;
       } else {
-        // 全页占满：贴着最后一张「照片」右下角外 18% 拍立得叠放——
-        // 不能贴卡（rects 含 card），贴完会叠回另一张卡上；无照片时放页中心（可拖走）
-        const photos = canvas.getObjects().filter((o) => o.kind === "photo");
-        const last = photos[photos.length - 1];
-        if (last) {
-          const lw = (last.width ?? 0) * (last.scaleX ?? 1);
-          const lh = (last.height ?? 0) * (last.scaleY ?? 1);
-          const lcx = last.originX === "center" ? last.left : last.left + lw / 2;
-          const lcy = last.originY === "center" ? last.top : last.top + lh / 2;
-          px = Math.min(PAGE_W - w / 2 - 20, lcx + lw / 2 + w * 0.18);
-          py = Math.min(PAGE_H - h / 2 - 20, lcy + lh / 2 + h * 0.18);
+        // 页面满（大槽/大照片霸屏，独立空位物理不存在）：拍立得斜叠在基准照片边缘——
+        // 基准 = 最后一张散放照片（堆叠连续性），无散放用页中心照片/页中心（视线焦点）；
+        // 偏移 ~45% 重叠（露大半边、盖一角），随机方向 + 随机角度（手帐随手堆）。
+        // 两层教训：旧 fallback 贴右下外 18% 每张往角落滑（用户吐槽「默认在右下角」）；
+        // 改正中微偏后整张盖住底层照片、物理点击全被截获（smoke 2.7 双击换图挂）——
+        // 必须半重叠：显眼、不挡底层中心、钳制页内
+        const free = canvas.getObjects().filter((o) => o.kind === "photo" && o.slotIndex === -1);
+        let base = free[free.length - 1]
+          ?? canvas.getObjects().find((o) => o.kind === "photo")
+          ?? null;
+        let bx = PAGE_W / 2;
+        let by = PAGE_H / 2;
+        let bw = w;
+        let bh = h;
+        if (base) {
+          bw = (base.width ?? 0) * (base.scaleX ?? 1);
+          bh = (base.height ?? 0) * (base.scaleY ?? 1);
+          bx = base.originX === "center" ? base.left : base.left + bw / 2;
+          by = base.originY === "center" ? base.top : base.top + bh / 2;
         }
+        // 四正方向候选 + 分离系数 k：k×(基准半+自身半) 恒 > 自身半尺寸（任一轴），
+        // 即新照片中心必落在基准照片外——盖住基准中心会被顶层截获物理点击（smoke 2.7
+        // 双击换图挂点实锤）；斜向两轴偏移同时缩水（40° 附近仍盖中心）故不用连续角度。
+        // 叠一角（重叠 ~45-60%）拍立得美学仍在；页缘钳制后若仍盖中心（角落空间物理
+        // 不足）换下一方向，全盖取第一个
+        const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+        const k = Math.max(w / (bw + w), h / (bh + h)) + 0.18;
+        const cand = dirs.map(([dx, dy]) => ({
+          x: Math.min(Math.max(bx + dx * (bw / 2 + w / 2) * k, w / 2 + 16), PAGE_W - w / 2 - 16),
+          y: Math.min(Math.max(by + dy * (bh / 2 + h / 2) * k, h / 2 + 16), PAGE_H - h / 2 - 16),
+        }));
+        const pick = cand.find((c) => Math.abs(c.x - bx) >= w / 2 || Math.abs(c.y - by) >= h / 2) ?? cand[0];
+        px = pick.x;
+        py = pick.y;
       }
     }
     img.set({
