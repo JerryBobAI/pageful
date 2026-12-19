@@ -134,6 +134,8 @@ const I18N = {
     mNone: "Off", mFloat: "Float", mSway: "Sway", mGlow: "Glow",
     coachMotion: "Stickers can move — try Float, Sway or Glow. Click anywhere to continue",
     coachBold: "Make this text bold — click again to undo. Click anywhere to continue",
+    coachPhotos: "Photos auto-fill the dashed slots. Click a thumbnail to place another, or drag it onto the page",
+    coachTextEdit: "Double-click to rewrite the text",
     btnBold: "Bold", btnUnbold: "Unbold",
     emptyTpl: "Nothing to save yet — arrange the page first",
     tplUser: "My template",
@@ -207,6 +209,8 @@ const I18N = {
     mNone: "无", mFloat: "浮动", mSway: "摇摆", mGlow: "呼吸",
     coachMotion: "贴纸可以动起来——试试浮动 / 摇摆 / 呼吸。点击任意处继续",
     coachBold: "点这里给文字加粗，再点一次取消。点击任意处继续",
+    coachPhotos: "照片会自动填进虚线框；点库里的图再放一张，或直接拖到画布任意位置",
+    coachTextEdit: "双击文字即可改写内容",
     btnBold: "加粗", btnUnbold: "去加粗",
     emptyTpl: "还没有内容可存——先编排页面",
     tplUser: "我的模板",
@@ -931,6 +935,9 @@ async function handleFiles(files, { autoAdd = false, at = null } = {}) {
   setPendingSlot(null); // 上传流程结束：无论选没选都清待填槽（cancel 不触发事件时的兜底）
   saveLibrary(library);
   renderLibrary();
+  // 首次上传成功：指着照片库讲玩法（自动填槽 / 点图再放 / 拖到画布）——
+  // photo-hint 小字容易被忽略，上传按钮倒是显眼不用教
+  coachShow("photos", document.getElementById("photo-lib"), "coachPhotos");
 }
 
 fileInput.onchange = async () => {
@@ -1275,8 +1282,11 @@ function addText(kind) {
     });
   }
   canvas.add(obj);
+  obj.setCoords(); // 引导挖洞要用 getBoundingRect，coords 就绪后再算
   canvas.setActiveObject(obj);
   canvas.requestRenderAll();
+  // 加文字后不自动进编辑态——首次添加指向文字本体，教双击改写
+  coachShow("textEdit", () => fabricScreenRect(obj), "coachTextEdit");
 }
 
 document.getElementById("btn-title").onclick = () => addText("title");
@@ -1397,42 +1407,74 @@ function motionLoop(ms) {
 requestAnimationFrame(motionLoop);
 
 // 聚光灯新手引导（2026-12-19 用户裁决：晃一下太快看不见，要浮层遮罩式）：全屏蒙版 +
-// 目标区挖洞高亮 + 文案气泡，点击蒙版/ESC 才算学会——此刻才记账，没点过就下次选中再弹。
-// 只引导「随上下文显形」的功能（微动行随贴纸选中出现、加粗随文字选中解锁），
-// 常驻按钮不弹（底部提示栏已覆盖）
+// 目标区挖洞高亮 + 文案气泡，点击蒙版/ESC 才算学会——此刻才记账，没点过就下次再弹。
+// 只引导「不做某个动作就发现不了」的隐藏交互：微动行（选中贴纸显形）、加粗（选中文字
+// 解锁）、槽内照片调裁切（拖动/⌘/双击全是手势）、文字改写（双击编辑）、照片库玩法
+// （上传后）；常驻按钮（排布/导出/存模板/底纹）不弹——底部提示栏与点击后的弹窗已覆盖
 let coachKey = null;
 let coachEl = null;
+let coachRectFn = null; // 画布对象的引导：给函数拿屏幕 rect（画布有 fitZoom 缩放需换算）
 const coach = document.getElementById("coach");
 const coachHole = document.getElementById("coach-hole");
 const coachTip = document.getElementById("coach-tip");
-function coachPlace(el) {
-  const r = el.getBoundingClientRect();
+// fabric 对象画布坐标 → 屏幕坐标。基准用 .paper-fit 补偿层（无 transform，rect 视觉值
+// = 874×z）——wrap 自身布局宽已是 z 补偿值，再乘自身 scale 得 z²，拿它算 z 必偏（实锤：
+// wrapRect 416 vs canvas 视觉 603，洞偏左上）。fit 的 origin 与 wrap 一致 top left
+const fabricScreenRect = (o) => {
+  const fit = document.querySelector(".paper-fit").getBoundingClientRect();
+  const z = fit.width / PAGE_W;
+  const br = o.getBoundingRect();
+  return { left: fit.left + br.left * z, top: fit.top + br.top * z, width: br.width * z, height: br.height * z };
+};
+function coachPlace() {
+  const r = coachEl ? coachEl.getBoundingClientRect() : coachRectFn?.();
+  if (!r) return;
   const pad = 8;
   coachHole.style.left = `${r.left - pad}px`;
   coachHole.style.top = `${r.top - pad}px`;
   coachHole.style.width = `${r.width + pad * 2}px`;
   coachHole.style.height = `${r.height + pad * 2}px`;
-  coachTip.textContent = t(coachTip.dataset.key ?? "");
+  coachTip.textContent = t(coachTip.dataset.key ?? "").replace("{mod}", isMac ? "⌘" : "Ctrl");
   coachTip.style.top = `${r.top + r.height / 2}px`; // 配 CSS translateY(-50%) 垂直居中
   coachTip.style.right = `${window.innerWidth - r.left + 12}px`; // 气泡贴洞左侧
 }
-function coachShow(key, el, tipKey) {
-  if (!el || el.hidden || localStorage.getItem(`shibook:coached:${key}`)) return;
+function coachShow(key, target, tipKey) {
+  if (!target || localStorage.getItem(`shibook:coached:${key}`)) return;
+  if (target instanceof Element) {
+    if (target.hidden) return;
+    coachEl = target;
+    coachRectFn = null;
+  } else {
+    coachEl = null;
+    coachRectFn = target;
+  }
   coachKey = key;
-  coachEl = el;
   coachTip.dataset.key = tipKey;
-  coachPlace(el);
+  coachPlace();
   coach.hidden = false;
+}
+// 照片入槽带 animatePlace（scaleFrom 0.7 落定）——动画中间态 getBoundingRect 是缩小的
+// 过渡位置，挖洞会偏；等 placeAnims 归零（照片落定）再定位弹出
+function coachShowWhenStill(key, rectFn, tipKey) {
+  const tryShow = () => {
+    if (localStorage.getItem(`shibook:coached:${key}`)) return;
+    if (placeAnims > 0) { requestAnimationFrame(tryShow); return; }
+    coachShow(key, rectFn, tipKey);
+  };
+  tryShow();
 }
 function coachHide() {
   if (coach.hidden) return;
   if (coachKey) localStorage.setItem(`shibook:coached:${coachKey}`, "1");
   coachKey = null;
   coachEl = null;
+  coachRectFn = null;
   coach.hidden = true;
 }
 coach.onclick = () => coachHide();
-window.addEventListener("resize", () => { if (!coach.hidden && coachEl) coachPlace(coachEl); });
+// 显示期间周期重定位：fitZoom 的 z 会随字体/布局加载漂移，初始定位会偏——
+// 洞必须永远贴住目标，200ms 跟手无感
+setInterval(() => { if (!coach.hidden) coachPlace(); }, 200);
 
 function updateMotionBtns() {
   const ao = getActive();
@@ -1499,6 +1541,9 @@ function refreshHint() {
     : null;
   el.hidden = !key;
   if (key) el.textContent = t(key).replace("{mod}", isMac ? "⌘" : "Ctrl");
+  // 首次选中槽内照片：调裁切/⌘移动/双击换图全是看不见的手势——聚光灯指向照片本身
+  // （入槽动画落定后才弹，中间态定位会偏）
+  if (isSlotPhoto(ao)) coachShowWhenStill("crop", () => fabricScreenRect(ao), "selHintCrop");
 }
 // 页签拖动重排不看提示发现不了——hover 页签栏时给出；更明确的状态提示优先级更高
 const tabsBar = document.getElementById("tabs");

@@ -38,10 +38,13 @@ await page.waitForFunction(
 check("cover template rendered (>=7 objects)", true,
   `${await page.evaluate(() => window.__shibook.canvas.getObjects().length)} objects`);
 
-// 引导蒙版会截获物理点击——主流程预置「已学会」记账；引导行为断言单独在 5.5155 清账重测
+// 引导蒙版会截获物理点击——motion/bold/textEdit 主流程预置「已学会」记账
+// （引导行为断言单独在 5.5155 清账重测）；photos/crop 不预置，第 2 节上传/入槽时
+// 真实触发，断言后点击关闭
 await page.evaluate(() => {
   localStorage.setItem("shibook:coached:motion", "1");
   localStorage.setItem("shibook:coached:bold", "1");
+  localStorage.setItem("shibook:coached:textEdit", "1");
 });
 
 await page.screenshot({ path: `${OUT}/01-cover.png`, fullPage: false });
@@ -72,8 +75,39 @@ const libCount = await page.evaluate(() =>
 );
 check("upload goes to library only (no auto-add)", libCount === 0, `${libCount} photo objects on canvas`);
 
+// 2.1 首次上传成功 → 照片库聚光灯引导（真实触发；点击关掉，不截获后续物理点击）
+{
+  const coachShown = await page.waitForFunction(
+    () => !document.getElementById("coach").hidden,
+    null, { timeout: 5000, polling: 250 }
+  ).then(() => true).catch(() => false);
+  const holeHitsLib = await page.evaluate(() => {
+    const hr = document.getElementById("coach-hole").getBoundingClientRect();
+    const lr = document.getElementById("photo-lib").getBoundingClientRect();
+    return hr.left <= lr.left + 2 && hr.right >= lr.right - 2 && hr.top <= lr.top + 2 && hr.bottom >= lr.bottom - 2;
+  });
+  check("first upload: spotlight coach targets photo library", coachShown && holeHitsLib, `shown=${coachShown} hits=${holeHitsLib}`);
+  await page.evaluate(() => document.getElementById("coach").click());
+}
+
 // 点两张缩略图 → 入槽（缩略图外层有 .photo-item 包裹删除角标）
 await page.click("#photo-lib .photo-item:nth-child(1) img");
+
+// 2.2 首次选中槽内照片 → 裁切手势聚光灯（洞=画布上那张照片；调裁切/⌘移动/双击换图全靠这教）
+{
+  const cropShown = await page.waitForFunction(
+    () => !document.getElementById("coach").hidden,
+    null, { timeout: 5000, polling: 250 }
+  ).then(() => true).catch(() => false);
+  const holeOnCanvas = await page.evaluate(() => {
+    const hr = document.getElementById("coach-hole").getBoundingClientRect();
+    const cr = document.querySelector(".canvas-container").getBoundingClientRect();
+    return hr.left >= cr.left - 8 && hr.right <= cr.right + 8 && hr.width > 40 && hr.height > 40;
+  });
+  check("first slot photo: spotlight coach targets the photo on canvas", cropShown && holeOnCanvas, `shown=${cropShown} onCanvas=${holeOnCanvas}`);
+  await page.evaluate(() => document.getElementById("coach").click());
+}
+
 await page.click("#photo-lib .photo-item:nth-child(2) img");
 await page.waitForFunction(
   () => window.__shibook.canvas.getObjects().filter((o) => o.kind === "photo").length >= 2,
@@ -465,9 +499,11 @@ const motionInfo = await page.evaluate(async () => {
   c.setActiveObject(s);
   if (document.getElementById("motion-row").hidden) return { why: "motion-row hidden" };
   document.getElementById("motion-float").click();
-  const t1 = s.top;
-  await new Promise((r) => setTimeout(r, 700));
-  const t2 = s.top;
+  const tops = [];
+  for (let i = 0; i < 8; i++) {
+    await new Promise((r) => setTimeout(r, 150));
+    tops.push(s.top); // 8×150ms 采样取极差：随机相位 + 单窗采样会小概率撞同值（flaky 实锤）
+  }
   const serialized = JSON.stringify(c.toObject(["kind", "slotIndex", "photoId", "motion"]));
   document.getElementById("motion-glow").click();
   const blurs = [];
@@ -478,7 +514,7 @@ const motionInfo = await page.evaluate(async () => {
   document.getElementById("motion-none").click();
   c.discardActiveObject();
   return {
-    floated: Math.abs(t1 - t2) > 0.5,
+    floated: Math.max(...tops) - Math.min(...tops) > 0.5,
     serializedMotion: /"motion":"float"/.test(serialized),
     breathing: blurs[0] >= 0 && Math.max(...blurs) - Math.min(...blurs) > 0.5,
   };
@@ -529,12 +565,28 @@ const coachInfo = await page.evaluate(async () => {
   coach.click();
   const boldMarked = coach.hidden && localStorage.getItem("shibook:coached:bold") === "1";
   c.discardActiveObject();
-  return { shown, holeCovers, tipLen: tipText.length, dismissed, again, boldShown, boldMarked };
+  // textEdit 引导：加文字 → 洞指向画布上的文字本体（加文字不自动进编辑态）
+  localStorage.removeItem("shibook:coached:textEdit");
+  const textsBefore = c.getObjects().filter((o) => o.isType?.("i-text")).length;
+  document.getElementById("btn-title").click(); // 合成点击加 Big title
+  await new Promise((r) => setTimeout(r, 120));
+  const teShown = !coach.hidden;
+  const cr = document.querySelector(".canvas-container").getBoundingClientRect();
+  const hr2 = document.getElementById("coach-hole").getBoundingClientRect();
+  const teOnCanvas = teShown && hr2.left >= cr.left - 8 && hr2.right <= cr.right + 8 && hr2.width > 30;
+  coach.click();
+  const teMarked = coach.hidden && localStorage.getItem("shibook:coached:textEdit") === "1";
+  const texts = c.getObjects().filter((o) => o.isType?.("i-text"));
+  c.remove(texts[texts.length - 1]); // 清掉测试文字
+  c.discardActiveObject();
+  return { shown, holeCovers, tipLen: tipText.length, dismissed, again, boldShown, boldMarked, teShown, teOnCanvas, teMarked, textsBefore };
 });
 check("spotlight coach: target highlighted, click dismisses + marks, never again",
   coachInfo.shown === true && coachInfo.holeCovers === true && coachInfo.tipLen > 6
     && coachInfo.dismissed === true && coachInfo.again === false
-    && coachInfo.boldShown === true && coachInfo.boldMarked === true,
+    && coachInfo.boldShown === true && coachInfo.boldMarked === true
+    && coachInfo.teShown === true && coachInfo.teOnCanvas === true && coachInfo.teMarked === true
+    && coachInfo.textsBefore >= 1,
   JSON.stringify(coachInfo));
 
 // 5.517 加粗开关：选中标题（预设 700）→ 切 400 → 再切回 700
