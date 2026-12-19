@@ -122,6 +122,19 @@ const I18N = {
     selHintLib: "Click a photo to place it at the page center, or drag it anywhere · click a slot first, then a photo, to fill that slot",
     selHintText: "Double-click to edit the text",
     selHintTabs: "Drag tabs to reorder pages",
+    selHintSticker: "Drop to stick it right there",
+    saveTpl: "Save as template",
+    toastTplSaved: "Saved — find it under the built-in templates",
+    toastTplApplied: "Your template applied",
+    toastTplDeleted: "Template removed",
+    delTplH: "Remove this template?",
+    delTplP: "The layout on the page stays — only the template card is removed.",
+    delTplYes: "Remove",
+    hMotion: "Motion",
+    mNone: "Off", mFloat: "Float", mSway: "Sway", mGlow: "Glow",
+    btnBold: "Bold", btnUnbold: "Unbold",
+    emptyTpl: "Nothing to save yet — arrange the page first",
+    tplUser: "My template",
     selHintCrop: "Drag to adjust the crop · hold {mod} and drag to move the photo · double-click to swap it",
     btnTitle: "Big title", btnNote: "Hand note", btnDate: "Date badge",
     btnQuote: "Quote", btnHighlight: "Highlight", btnCheck: "Checklist",
@@ -180,6 +193,19 @@ const I18N = {
     selHintLib: "点击照片落到画布中央，或直接拖到想要的空位；想填进某个空槽，先点槽再点图",
     selHintText: "双击文字可编辑内容",
     selHintTabs: "拖动页签可调整页序",
+    selHintSticker: "松手把贴纸贴在落点",
+    saveTpl: "存为模板",
+    toastTplSaved: "已存进我的模板——在内置模板下方",
+    toastTplApplied: "已套用你的模板",
+    toastTplDeleted: "模板已删除",
+    delTplH: "删除这个模板？",
+    delTplP: "页面上的编排不受影响，只删除模板卡片。",
+    delTplYes: "删除",
+    hMotion: "微动",
+    mNone: "无", mFloat: "浮动", mSway: "摇摆", mGlow: "呼吸",
+    btnBold: "加粗", btnUnbold: "去加粗",
+    emptyTpl: "还没有内容可存——先编排页面",
+    tplUser: "我的模板",
     selHintCrop: "拖动可调整框内显示的区域；按住 {mod} 拖动可移动整张照片；双击可换一张图",
     photoHint: "照片会自动填入虚线空位；点缩略图可继续添加。",
     btnTitle: "大标题", btnNote: "手写批注", btnDate: "日期角标",
@@ -279,7 +305,9 @@ function applyI18n() {
   const i18nMap = {
     hPhotos: t("hPhotos"), hStickers: t("hStickers"), hText: t("hText"),
     hPaper: t("hPaper"), hTemplates: t("hTemplates"), hTemplatesHint: t("hTemplatesHint"),
-    hSelection: t("hSelection"),
+    hSelection: t("hSelection"), hMotion: t("hMotion"),
+    mNone: t("mNone"), mFloat: t("mFloat"), mSway: t("mSway"), mGlow: t("mGlow"),
+    saveTpl: t("saveTpl"),
     btnTitle: t("btnTitle"), btnNote: t("btnNote"), btnDate: t("btnDate"),
     btnQuote: t("btnQuote"), btnHighlight: t("btnHighlight"), btnCheck: t("btnCheck"),
   };
@@ -287,13 +315,15 @@ function applyI18n() {
     el.textContent = i18nMap[el.dataset.i18n] ?? el.textContent;
   });
   updateInkBtn(); // 选中态按钮文案随语言刷新
+  updateMotionBtns();
+  updateBoldBtn();
   refreshHint(); // 提示文案随语言刷新
 }
 
 // ── 画布与页面状态 ────────────────────────────────────────
 
 const MAX_PAGES = 8; // 页面可加至上限；A5 册子 8 页是当前档位
-const EXTRA_PROPS = ["kind", "slotIndex", "photoId"];
+const EXTRA_PROPS = ["kind", "slotIndex", "photoId", "motion"];
 const pageKey = (i) => `shibook:page:${i}`;
 const textures = makeTextures();
 
@@ -407,10 +437,28 @@ async function hydratePageJSON(state) {
 }
 
 let histTimer = null;
+// 微动对象序列化归位：float/sway 每帧改 top/angle，快照若捕捉到偏移，
+// 「每次 push 快照都不同」会让撤销栈堆满微动中间态（undo 表现为恢复到偏移位置、
+// 贴纸怎么都撤不掉）。序列化前把微动对象归位到 __mBase 基准态；glow 只动 shadow.blur，
+// 视觉微差可辨度低，不归位。所有 canvas.toObject(EXTRA_PROPS) 调用点统一走这里。
+function snapshotJSON() {
+  const json = canvas.toObject(EXTRA_PROPS);
+  const objs = canvas.getObjects();
+  for (let i = 0; i < objs.length; i++) {
+    const o = objs[i];
+    const so = json.objects[i];
+    if (o.motion && o.__mBase && so && o.motion !== "glow") {
+      so.top = o.__mBase.top;
+      so.angle = o.__mBase.angle;
+    }
+  }
+  return json;
+}
 function pushHistoryNow() {
+  clearTimeout(histTimer); histTimer = null; // 触发即清：僵尸 id 会让 flushHistory 误判有挂起操作
   if (placeAnims > 0) return; // 入场动画中：angle/scale 是过冲中间态，不入栈——收尾统一推终态
   const p = pages[current];
-  const snap = JSON.stringify(slimPageJSON(canvas.toObject(EXTRA_PROPS)));
+  const snap = JSON.stringify(slimPageJSON(snapshotJSON()));
   if (p.undo[p.undo.length - 1] === snap) return;
   p.undo.push(snap);
   if (p.undo.length > HISTORY_MAX) p.undo.shift();
@@ -515,7 +563,7 @@ async function redo() {
 function saveCurrentPage() {
   if (suppressSave) return;
   try {
-    localStorage.setItem(pageKey(current), JSON.stringify(slimPageJSON(canvas.toObject(EXTRA_PROPS))));
+    localStorage.setItem(pageKey(current), JSON.stringify(slimPageJSON(snapshotJSON())));
     const now = new Date().toTimeString().slice(0, 8);
     document.getElementById("save-state").textContent = `${t("saveOn")} · ${now}`;
   } catch {
@@ -1046,16 +1094,23 @@ function slotAtPoint(clientX, clientY) {
 
 const stageEl = document.querySelector(".stage");
 let dragDepth = 0;
+let dragKind = null; // 正在拖什么：file（文件/库照片）/ sticker（右栏贴纸）——悬停提示按此分流
 window.addEventListener("dragenter", (e) => {
   e.preventDefault();
   dragDepth++;
+  dragKind = e.dataTransfer?.types?.includes("application/x-pageful-sticker") ? "sticker" : "file";
   stageEl?.classList.add("dragging");
-  refreshHint(); // 拖文件悬停：底部提示讲清松手后的结果（有槽入槽/无槽散放）
+  refreshHint(); // 拖动悬停：底部提示讲清松手后的结果（贴纸贴落点 / 文件有槽入槽无槽散放）
 });
-window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  // dragenter 可能漏（子元素间跳转），dragover 每帧都来——兜底刷新拖动类型
+  dragKind = e.dataTransfer?.types?.includes("application/x-pageful-sticker") ? "sticker" : "file";
+});
 window.addEventListener("dragleave", () => {
   if (--dragDepth <= 0) {
     dragDepth = 0;
+    dragKind = null;
     stageEl?.classList.remove("dragging");
     refreshHint();
   }
@@ -1063,6 +1118,7 @@ window.addEventListener("dragleave", () => {
 window.addEventListener("drop", async (e) => {
   e.preventDefault();
   dragDepth = 0;
+  dragKind = null;
   stageEl?.classList.remove("dragging");
   refreshHint();
   const files = [...(e.dataTransfer?.files ?? [])];
@@ -1082,6 +1138,12 @@ window.addEventListener("drop", async (e) => {
     animatePlace(await addPhotoObject(canvas, mid.mid, libId, slot ?? { freeAt: at }));
     return;
   }
+  // 拖的是右栏贴纸/胶带：贴在松手点（与库照片拖放同语法）
+  const stickerId = e.dataTransfer?.getData("application/x-pageful-sticker");
+  if (stickerId && !files.length) {
+    await addStickerObject(stickerId, at);
+    return;
+  }
   if (!files.some((f) => f.type?.startsWith("image/"))) return;
   setPendingSlot(slot);
   await handleFiles(files, { autoAdd: true, at });
@@ -1095,26 +1157,44 @@ function nextEmptySlot(c) {
 
 // ── 贴纸 / 文字 / 背景 / 模板 ─────────────────────────────
 
+// 贴纸默认尺寸：面板宽 ~240px vs 画布 874px（比例 ~3.6:1），swatch 高 40-56px——
+// 放到画布上按最大边 120px 归一后与预览观感一致。此前统一 0.85：胶带 320×72 → 272px
+// 占页宽 31%，比预览大出好几倍（2026-12-19 用户实测「太大、跟预览差很多」）；
+// 上限 0.85 保住小贴纸（60px 星星之类）不被归一公式过度缩放
+const stickerFit = (im) => Math.min(0.85, 120 / Math.max(im.width, im.height));
+
+async function addStickerObject(stickerId, at = null) {
+  const s = STICKERS.find((x) => x.id === stickerId);
+  if (!s) return null;
+  const im = await fabric.FabricImage.fromURL(s.url);
+  const ds = stickerFit(im);
+  im.set({
+    left: at ? at.x : PAGE_W / 2, top: at ? at.y : PAGE_H / 2,
+    originX: "center", originY: "center",
+    scaleX: ds, scaleY: ds,
+    kind: "sticker",
+  });
+  canvas.add(im);
+  canvas.setActiveObject(im);
+  canvas.requestRenderAll();
+  playSfx("slap"); // 贴纸拍上
+  animatePlace(im, { scaleFrom: 0.5 });
+  return im;
+}
+
 function renderStickers() {
   const grid = document.getElementById("sticker-grid");
   STICKERS.forEach((s) => {
     const b = document.createElement("button");
     const img = document.createElement("img");
     img.src = s.url;
+    img.draggable = false; // 拖动走 button（dragstart 带贴纸 id），img 自带拖动会抢事件
     b.appendChild(img);
-    b.onclick = async () => {
-      const im = await fabric.FabricImage.fromURL(s.url);
-      im.set({
-        left: PAGE_W / 2, top: PAGE_H / 2,
-        originX: "center", originY: "center",
-        scaleX: 0.85, scaleY: 0.85,
-        kind: "sticker",
-      });
-      canvas.add(im);
-      canvas.setActiveObject(im);
-      canvas.requestRenderAll();
-      playSfx("slap"); // 贴纸拍上
-      animatePlace(im, { scaleFrom: 0.5 });
+    b.onclick = () => addStickerObject(s.id);
+    b.draggable = true;
+    b.ondragstart = (e) => {
+      e.dataTransfer.setData("application/x-pageful-sticker", s.id);
+      e.dataTransfer.effectAllowed = "copy";
     };
     grid.appendChild(b);
   });
@@ -1148,40 +1228,40 @@ function addText(kind) {
   if (kind === "title") {
     obj = new fabric.IText("BIG TITLE", {
       left: PAGE_W / 2, top: 200, originX: "center",
-      fontFamily: currentStack(), fontWeight: "700", fontSize: 100, fill: "#4a4238",
+      fontFamily: currentStack(), fontWeight: "700", fontSize: 88, fill: "#4a4238",
       kind: "text",
     });
   } else if (kind === "note") {
     obj = new fabric.IText("write something…", {
       left: PAGE_W / 2, top: PAGE_H / 2, originX: "center",
-      fontFamily: currentStack(), fontSize: 52, fill: "#8a7f6f",
+      fontFamily: currentStack(), fontSize: 44, fill: "#8a7f6f",
       kind: "text",
     });
   } else if (kind === "date") {
     obj = new fabric.IText("DEC 2026", {
       left: PAGE_W / 2, top: PAGE_H / 2, originX: "center",
-      fontFamily: currentStack(), fontWeight: "600", fontSize: 44,
+      fontFamily: currentStack(), fontWeight: "600", fontSize: 38,
       fill: "#c25e5e", backgroundColor: "rgba(255,253,248,0.85)", padding: 8,
       kind: "text",
     });
   } else if (kind === "quote") {
     obj = new fabric.IText('"collect moments, not things"', {
       left: PAGE_W / 2, top: PAGE_H / 2, originX: "center",
-      fontFamily: '"Patrick Hand", cursive', fontSize: 40, fill: "#5a6b57",
+      fontFamily: '"Patrick Hand", cursive', fontSize: 36, fill: "#5a6b57",
       textAlign: "center", fontStyle: "italic",
       kind: "text",
     });
   } else if (kind === "highlight") {
     obj = new fabric.IText("this day mattered", {
       left: PAGE_W / 2, top: PAGE_H / 2, originX: "center",
-      fontFamily: currentStack(), fontWeight: "600", fontSize: 46, fill: "#4a4238",
+      fontFamily: currentStack(), fontWeight: "600", fontSize: 40, fill: "#4a4238",
       backgroundColor: "rgba(240, 214, 125, 0.6)", padding: 6,
       kind: "text",
     });
   } else {
     obj = new fabric.IText("☐ remember to frame this", {
       left: PAGE_W / 2, top: PAGE_H / 2, originX: "center",
-      fontFamily: currentStack(), fontSize: 44, fill: "#4a4238",
+      fontFamily: currentStack(), fontSize: 38, fill: "#4a4238",
       kind: "text",
     });
   }
@@ -1259,6 +1339,88 @@ function updateInkBtn() {
   if (isText) btn.textContent = ao.fill === INK_LIGHT ? t("btnInkDark") : t("btnInkLight");
 }
 
+// ── 贴纸微动：float（上下浮动）/ sway（角度摇摆）/ glow（阴影呼吸）──
+// motion 随对象序列化（EXTRA_PROPS）；__mBase 基准态是运行时缓存：
+// 恢复/撤销后的新实例没有它，tick 里惰性拿当前 top/angle 当基准——偏差最多一个振幅，视觉不可辨；
+// 用户拖动/旋转松手后重记基准（object:modified），否则松手瞬间跳回原位。30fps 节流省电，
+// 页面上没有任何微动对象时不重绘（代价≈0）。快照随机捕捉微动中间态，±4px 的偏移视觉上不可辨。
+const MOTION_SPEC = {
+  float: { amp: 4, speed: 0.5 }, // ±4px 上下，约 2s 一个来回
+  sway: { amp: 2.5, speed: 0.4 }, // ±2.5° 摇摆
+  glow: { amp: 3.5, speed: 0.35 }, // shadow blur 3~10 呼吸
+};
+let motionLast = 0;
+function motionTick(ms) {
+  if (ms - motionLast < 33) return; // ~30fps
+  motionLast = ms;
+  let dirty = false;
+  for (const o of canvas.getObjects()) {
+    const spec = MOTION_SPEC[o.motion];
+    if (!spec) continue;
+    if (!o.__mBase) o.__mBase = { top: o.top, angle: o.angle ?? 0, phase: Math.random() * Math.PI * 2 };
+    const ph = (ms / 1000) * spec.speed * Math.PI * 2 + o.__mBase.phase;
+    if (o.motion === "float") {
+      o.set({ top: o.__mBase.top + spec.amp * Math.sin(ph) });
+    } else if (o.motion === "sway") {
+      o.set({ angle: o.__mBase.angle + spec.amp * Math.sin(ph) });
+    } else if (o.motion === "glow") {
+      if (!o.shadow) o.set({ shadow: new fabric.Shadow({ color: "rgba(194,94,94,0.3)", blur: 3, offsetX: 0, offsetY: 0 }) });
+      o.shadow.blur = 3 + spec.amp * (Math.sin(ph) * 0.5 + 0.5);
+    }
+    dirty = true;
+  }
+  if (dirty) canvas.requestRenderAll();
+}
+function motionLoop(ms) {
+  motionTick(ms);
+  requestAnimationFrame(motionLoop);
+}
+requestAnimationFrame(motionLoop);
+
+function updateMotionBtns() {
+  const ao = getActive();
+  const row = document.getElementById("motion-row");
+  row.hidden = ao?.kind !== "sticker";
+  if (row.hidden) return;
+  for (const m of ["none", "float", "sway", "glow"]) {
+    document.getElementById(`motion-${m}`).classList.toggle("active", (ao.motion ?? "none") === m);
+  }
+}
+
+function setMotion(mode) {
+  const ao = getActive();
+  if (ao?.kind !== "sticker") return;
+  if (ao.motion && ao.motion !== "glow" && ao.__mBase) {
+    ao.set({ top: ao.__mBase.top, angle: ao.__mBase.angle }); // 从微动态归位，别把偏移定格成新基准
+  }
+  ao.set({ motion: mode === "none" ? undefined : mode });
+  ao.__mBase = null; // 下个 tick 拿当前位置重记基准
+  canvas.requestRenderAll();
+  scheduleSave();
+  updateMotionBtns();
+}
+for (const m of ["none", "float", "sway", "glow"]) {
+  document.getElementById(`motion-${m}`).onclick = () => setMotion(m);
+}
+
+// ── 文字加粗开关：手写字体多只有 400 一档字重，600/700 由浏览器合成加粗 ──
+function updateBoldBtn() {
+  const ao = getActive();
+  const btn = document.getElementById("btn-bold");
+  btn.disabled = !ao?.isType?.("i-text");
+  if (!btn.disabled) {
+    btn.textContent = Number(ao.fontWeight ?? 400) >= 600 ? t("btnUnbold") : t("btnBold");
+  }
+}
+document.getElementById("btn-bold").onclick = () => {
+  const ao = getActive();
+  if (!ao?.isType?.("i-text")) return;
+  ao.set({ fontWeight: Number(ao.fontWeight ?? 400) >= 600 ? "400" : "700" });
+  canvas.requestRenderAll();
+  scheduleSave();
+  updateBoldBtn();
+};
+
 // 底部状态栏中间的常驻操作提示（2026-12-19 用户裁决：别靠 toast/手势，状态相关提示统一放这）。
 // 优先级：拖文件悬停 > 待填槽 > 照片库 hover > 选中对象（槽内照片=调裁切/移动/换图；文字=双击编辑）
 // > 页签 hover（拖动重排），无则隐藏
@@ -1267,7 +1429,8 @@ let libHovered = false;
 function refreshHint() {
   const el = document.getElementById("sel-hint");
   const ao = getActive();
-  const key = dragDepth > 0 ? "selHintDrag"
+  const key = dragKind === "sticker" ? "selHintSticker"
+    : dragDepth > 0 ? "selHintDrag"
     : pendingSlot ? "selHintPending"
     : libHovered ? "selHintLib"
     : isSlotPhoto(ao) ? "selHintCrop"
@@ -1297,6 +1460,17 @@ document.getElementById("btn-ink").onclick = () => {
 canvas.on("selection:created", updateInkBtn);
 canvas.on("selection:updated", updateInkBtn);
 canvas.on("selection:cleared", updateInkBtn);
+canvas.on("selection:created", updateMotionBtns);
+canvas.on("selection:updated", updateMotionBtns);
+canvas.on("selection:cleared", updateMotionBtns);
+canvas.on("selection:created", updateBoldBtn);
+canvas.on("selection:updated", updateBoldBtn);
+canvas.on("selection:cleared", updateBoldBtn);
+// 微动对象被拖动/旋转后重记基准——不然松手瞬间跳回微动前的位置
+canvas.on("object:modified", (e) => {
+  const o = e.target;
+  if (o?.motion && o.__mBase) o.__mBase = { top: o.top, angle: o.angle ?? 0, phase: o.__mBase.phase };
+});
 canvas.on("selection:created", refreshHint);
 canvas.on("selection:updated", refreshHint);
 canvas.on("selection:cleared", refreshHint);
@@ -1380,7 +1554,118 @@ function renderTemplateSwatches() {
     };
     grid.appendChild(b);
   });
+
+  // 自定义模板卡：缩略图 + hover 右上角 ✕ 删除（点击本体=应用）
+  for (const tpl of loadUserTpls()) {
+    const b = document.createElement("button");
+    b.innerHTML = `<div class="tpl-user"><img src="${tpl.shot}" alt=""></div><div class="tpl-mini">${t("tplUser")}</div>`;
+    b.onclick = () => applyUserTemplate(tpl);
+    const del = document.createElement("span");
+    del.className = "tpl-del";
+    del.textContent = "✕";
+    del.onclick = async (e) => {
+      e.stopPropagation(); // 别触发应用
+      if (await askConfirm(t("delTplH"), t("delTplP"), t("delTplYes"), t("cfNo"))) {
+        saveUserTpls(loadUserTpls().filter((x) => x.id !== tpl.id));
+        renderTemplateSwatches();
+        toast(t("toastTplDeleted"));
+      }
+    };
+    b.appendChild(del);
+    grid.appendChild(b);
+  }
 }
+
+// ── 自定义模板：把编排好的页面存成模板，之后一键复用 ──────────
+// 存档复用页面管线：应用走 restoreState 全量回放。
+// 模板脱敏（2026-12-19 用户裁决：模板是纯版式骨架，防泄密）——
+// 照片→同几何空槽占位（复用 slotPlaceholdersFrom 的几何换算与内置模板同款虚线框）、
+// 文字→按字号分档泛化为默认文案，json 与缩略图都不携带真实内容。
+function sanitizeTplJSON(state) {
+  let nextIdx = 0;
+  for (const o of state.objects ?? []) {
+    if ((o.kind === "slot" || o.kind === "photo") && (o.slotIndex ?? -1) >= 0) {
+      nextIdx = Math.max(nextIdx, o.slotIndex + 1);
+    }
+  }
+  const out = [];
+  for (const o of state.objects ?? []) {
+    if (o.kind === "photo") {
+      const geo = {
+        x: o.left, y: o.top,
+        w: (o.width ?? 0) * (o.scaleX ?? 1),
+        h: (o.height ?? 0) * (o.scaleY ?? 1),
+        tilt: o.angle || 0,
+        slotIndex: (o.slotIndex ?? -1) >= 0 ? o.slotIndex : nextIdx++,
+      };
+      // 照片几何 → 空槽占位（与 templates.js slotRect/slotHint 同款样式）
+      out.push({
+        type: "rect", left: geo.x, top: geo.y, width: geo.w, height: geo.h, angle: geo.tilt,
+        fill: "rgba(255,255,255,0.4)", stroke: "#b5a488", strokeWidth: 2.5,
+        strokeDashArray: [14, 10], rx: 4, ry: 4,
+        selectable: false, evented: true, kind: "slot", slotIndex: geo.slotIndex,
+      }, {
+        type: "i-text", text: "photo here",
+        left: geo.x + geo.w / 2, top: geo.y + geo.h / 2, angle: geo.tilt,
+        originX: "center", originY: "center",
+        fontFamily: '"Caveat", cursive', fontSize: 38, fill: "#b5a488",
+        selectable: false, evented: true, kind: "slot-hint", slotIndex: geo.slotIndex,
+      });
+    } else {
+      if ((o.type === "i-text" || o.type === "textbox") && o.kind !== "slot-hint") {
+        o.text = o.fontSize >= 70 ? "BIG TITLE" : o.fontSize >= 44 ? "write something…" : "note here";
+      }
+      out.push(o);
+    }
+  }
+  state.objects = out;
+  return state;
+}
+
+async function sanitizedShot(state) {
+  const off = new fabric.StaticCanvas(undefined, { width: PAGE_W, height: PAGE_H });
+  try {
+    await off.loadFromJSON(state);
+    return off.toDataURL({ format: "jpeg", quality: 0.35, multiplier: 0.3 });
+  } finally {
+    off.dispose();
+  }
+}
+
+const USER_TPL_KEY = "shibook:user-tpls";
+function loadUserTpls() {
+  try { return JSON.parse(localStorage.getItem(USER_TPL_KEY)) ?? []; } catch { return []; }
+}
+function saveUserTpls(list) {
+  localStorage.setItem(USER_TPL_KEY, JSON.stringify(list));
+}
+
+async function applyUserTemplate(tpl) {
+  playSfx("click", { volume: 0.18 });
+  if (!(await confirmRedoPage())) return;
+  await restoreState(JSON.parse(tpl.json));
+  saveCurrentPage();
+  pushHistoryNow();
+  toast(t("toastTplApplied"));
+}
+
+async function saveAsTemplate() {
+  if (!hasUserContent()) { toast(t("emptyTpl")); return; }
+  // 脱敏先于缩略图与存储：shot 用脱敏 JSON 离屏渲染（照片位显示为空槽虚线框），
+  // json 里照片已变槽位、文字已是默认文案——localStorage 不落任何真实内容
+  const safe = sanitizeTplJSON(snapshotJSON());
+  const shot = await sanitizedShot(safe);
+  const json = JSON.stringify(slimPageJSON(safe));
+  const list = loadUserTpls();
+  list.push({ id: `u${Date.now().toString(36)}`, json, shot });
+  saveUserTpls(list);
+  renderTemplateSwatches();
+  toast(t("toastTplSaved"));
+}
+document.getElementById("btn-save-tpl").onclick = () => {
+  playSfx("click", { volume: 0.18 });
+  saveAsTemplate();
+};
 
 // ── 换模板确认：页面有用户内容时先问，空白模板直接换 ──────
 
@@ -1909,7 +2194,7 @@ document.getElementById("btn-export-go").onclick = async () => {
   const overlay = document.getElementById("export-overlay");
   const progress = document.getElementById("export-progress");
   overlay.hidden = false;
-  const snapshot = canvas.toObject(EXTRA_PROPS); // 导完恢复现场
+  const snapshot = snapshotJSON(); // 导完恢复现场（微动归位基准态）
   try {
     const doc = new jsPDF({ unit: "mm", format: "a5", orientation: "portrait" });
     for (let n = 0; n < picked.length; n++) {
