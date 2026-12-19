@@ -801,8 +801,12 @@ const autoState = await page.evaluate(() => {
   const text = (k) => objs(k).filter((o) => o.kind === "text").length;
   const sticker = (k) => objs(k).filter((o) => o.kind === "sticker").length;
   // 有照片页档位跟页走 + 空页 BOOK_PLAN 轮换：slot-note 检查全页扫（任何模板的
-  // 批注条都必须被填，不能再钉死 page1 是 timeline）
+  // 批注条都必须被填，不能再钉死 page1 是 timeline）。
+  // 新语义（照片数是权威，不补库不页内复制）：有照片的槽 note 必填，
+  // 空待填槽的 note 保持 "say something…" 占位——filled == note 总数 - 空槽数
   const allNotes = [0, 1, 2, 3].flatMap((p) => objs(`shibook:page:${p}`).filter((o) => o.kind === "slot-note"));
+  const emptySlots = [0, 1, 2, 3].reduce((n, p) => n + objs(`shibook:page:${p}`).filter((o) => o.kind === "slot").length, 0);
+  const filledNotes = allNotes.filter((o) => !String(o.text ?? "").includes("say something")).length;
   return {
     p0: photos("shibook:page:0"),
     p1: photos("shibook:page:1"),
@@ -810,7 +814,7 @@ const autoState = await page.evaluate(() => {
     p3: photos("shibook:page:3"),
     captions: text("shibook:page:0") + text("shibook:page:1"),
     stickers: sticker("shibook:page:0") + sticker("shibook:page:1"),
-    notesFilled: allNotes.length > 0 && allNotes.every((o) => !String(o.text ?? "").includes("say something")),
+    notesFilled: allNotes.length > 0 && filledNotes === allNotes.length - emptySlots && filledNotes > 0,
     hasDecor: objs("shibook:page:1").every((o) => typeof o.left === "number" && Number.isFinite(o.left)),
   };
 });
