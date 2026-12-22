@@ -4,11 +4,11 @@
 
 ![拾页编辑器：封面模板填好照片，左侧照片库与模板，右侧贴纸与文字样式，底部常驻操作提示](docs/screenshot.png)
 
-上传照片拖两下，排成一本能翻的手帐纪念册。照片上传或拖进画布自动卡进虚线槽，6 套复古文具模板一键换装（照片跟着重排不丢），手写体文字和程序化贴纸胶带随手点缀；「预览」把整本变成 3D 翻页书——金属线圈装订、点页面就翻、带翻页纸声。导出单页 300DPI PNG 或整本 A5 PDF（免费带水印，$9.9 去水印），拿去打印就是实体手帐。照片全程不出本地（IndexedDB），无需注册。
+上传照片拖两下，排成一本能翻的手帐纪念册。照片上传或拖进画布自动卡进虚线槽，6 套复古文具模板一键换装（照片跟着重排不丢），手写体文字和程序化贴纸胶带随手点缀；「预览」把整本变成 3D 翻页书——金属线圈装订、点页面就翻、带翻页纸声。导出单页 300DPI PNG 或整本 A5 PDF（免费带水印，$9.9 去水印），拿去打印就是实体手帐。默认在本机编辑和保存（IndexedDB），无需注册。配置 AI 后，只有在自动排布时确认使用 AI，才会将整个照片库的缩略图（包括当前页以外的照片）发给你配置的模型服务。你可以选择仅在本机排布。
 
 在线玩：[onemac.fun/tools/pageful/](https://onemac.fun/tools/pageful/) ｜ 档案页：[onemac.fun/works/pageful/](https://onemac.fun/works/pageful/) ｜ 作者：[Jerry 的一人公司](https://jerrybob.com)
 
-Pageful is a free browser scrapbook editor: drop photos in and they snap into retro paper templates, add handwritten notes, stickers and washi tape, preview the whole book as a 3D wire-bound flip book, then export a 300DPI PNG per page or a print-ready A5 PDF. Everything runs locally in your browser — photos never leave your device, no signup.
+Pageful is a free browser scrapbook editor: drop photos in and they snap into retro paper templates, add handwritten notes, stickers and washi tape, preview the whole book as a 3D wire-bound flip book, then export a 300DPI PNG per page or a print-ready A5 PDF. Editing and saving are local by default, with no signup. If you configure AI, Auto Layout sends thumbnails from your entire photo library, including photos outside the current page, to your configured provider only after you confirm. You can choose local layout instead.
 
 ## 功能
 

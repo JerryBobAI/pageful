@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%20%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%23b0544a%22%2F%3E%20%3Cg%20transform%3D%22rotate(-5%2016%2017)%22%3E%20%3Cpath%20d%3D%22M10.2%208%20Q9.9%2016%2010.4%2025%20Q17%2025.5%2023.6%2024.8%20Q24%2016%2023.4%208.6%20Q17%207.9%2010.2%208%20Z%22%20fill%3D%22%23fffdf8%22%2F%3E%20%3Cpath%20d%3D%22M10.3%2010.8%20q-2.8%200.3%20-0.6%202%20M10.3%2015.6%20q-2.8%200.3%20-0.6%202%20M10.3%2020.4%20q-2.8%200.3%20-0.6%202%22%20stroke%3D%22%237a4a3a%22%20stroke-width%3D%221.6%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%2F%3E%20%3Cpath%20d%3D%22M14%2012.8%20Q17.5%2012.3%2021%2012.9%22%20stroke%3D%22%23c8b28a%22%20stroke-width%3D%221.5%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%2F%3E%20%3Cpath%20d%3D%22M14%2016.2%20Q17%2015.8%2020%2016.4%22%20stroke%3D%22%23c8b28a%22%20stroke-width%3D%221.5%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%2F%3E%20%3Cpath%20d%3D%22M16.6%2023.2%20C14.9%2021.4%2013.9%2020%2013.9%2019%20C13.9%2017.9%2014.7%2017.3%2015.6%2017.3%20C16.1%2017.3%2016.5%2017.6%2016.6%2018%20C16.7%2017.6%2017.1%2017.3%2017.6%2017.3%20C18.5%2017.3%2019.3%2017.9%2019.3%2019%20C19.3%2020%2018.3%2021.4%2016.6%2023.2%20Z%22%20fill%3D%22%23c25e5e%22%2F%3E%20%3C%2Fg%3E%20%3Crect%20x%3D%223%22%20y%3D%222%22%20width%3D%2212%22%20height%3D%224.5%22%20rx%3D%221%22%20fill%3D%22%23fffdf8%22%20opacity%3D%220.45%22%20transform%3D%22rotate(-10%209%204)%22%2F%3E%20%3C%2Fsvg%3E">
 <title>Pageful · Scrapbook Memory Book</title>
-<meta name="description" content="Pageful is a free browser scrapbook editor: photos snap into retro paper templates, add handwritten notes, stickers and washi tape, preview as a 3D wire-bound flip book, export 300DPI PNG or a print-ready A5 PDF. Photos never leave your device, no signup." />
+<meta name="description" content="Pageful is a free browser scrapbook editor: photos snap into retro paper templates, add handwritten notes, stickers and washi tape, preview as a 3D wire-bound flip book, export 300DPI PNG or a print-ready A5 PDF. Local by default; optional AI sends photo thumbnails only after you confirm. No signup." />
 <link rel="canonical" href="https://onemac.fun/tools/pageful/" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="One Mac · 造物间" />
 <meta property="og:title" content="Pageful — free browser scrapbook editor, photos to a keepsake book" />
-<meta property="og:description" content="Drop photos in and they snap into retro templates; handwritten notes, stickers, a 3D flip-book preview; export 300DPI PNG or print-ready A5 PDF. Photos never leave your device." />
+<meta property="og:description" content="Drop photos in and they snap into retro templates; handwritten notes, stickers, a 3D flip-book preview; export 300DPI PNG or print-ready A5 PDF. Local by default; optional AI sends photo thumbnails only after you confirm." />
 <meta property="og:url" content="https://onemac.fun/tools/pageful/" />
 <meta property="og:image" content="https://onemac.fun/covers/pageful.jpg" />
 <meta name="twitter:card" content="summary_large_image" />
@@ -23,7 +23,7 @@
   "url": "https://onemac.fun/tools/pageful/",
   "applicationCategory": "DesignApplication",
   "operatingSystem": "Any (web browser)",
-  "description": "Free browser scrapbook editor: photos auto-fill retro paper templates, handwritten notes and stickers, 3D flip-book preview, 300DPI PNG and A5 PDF export. Photos never leave the device.",
+  "description": "Free browser scrapbook editor: photos auto-fill retro paper templates, handwritten notes and stickers, 3D flip-book preview, 300DPI PNG and A5 PDF export. Local by default; optional AI sends photo thumbnails only after you confirm.",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "inLanguage": ["en", "zh-CN"]
 }
@@ -392,6 +392,23 @@
     max-width: calc(100vw - 32px); /* 手机/窄窗口不溢出 */
     box-shadow: 0 12px 40px rgba(0,0,0,0.25);
   }
+  #photo-send {
+    border: 0;
+    position: fixed;
+    inset: auto;
+    top: var(--photo-send-y, 50dvh);
+    left: var(--photo-send-x, 50vw);
+    transform: translate(-50%, -50%);
+    margin: 0;
+    color: var(--ink);
+    max-width: calc(var(--photo-send-width, 100vw) - 32px);
+    max-height: calc(var(--photo-send-height, 100dvh) - 32px);
+    overflow: auto;
+  }
+  #photo-send::backdrop { background: rgba(40, 34, 28, 0.45); }
+  #photo-send-title { padding-right: 28px; }
+  #photo-send-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  #photo-send-cancel { position: absolute; top: 8px; right: 8px; }
   .modal-x {
     position: absolute;
     top: 10px;
@@ -768,7 +785,7 @@
     </div>
     <div class="set-pane" id="set-pane-ai" hidden>
       <h3 id="set-ai-h">AI 自动标注</h3>
-      <p id="ai-p">填入 OpenAI 兼容的视觉模型 API KEY，自动排布时会识别照片内容、起册名、写手写批注、挑点缀贴纸。KEY 只保存在你的浏览器本地。</p>
+      <p id="ai-p">可填写兼容 OpenAI 的视觉模型 API 密钥。自动排布时，如果你确认使用 AI，拾页会把整个照片库的缩略图发送给你配置的模型服务，即使只排当前页。你也可以选择仅在本机排布。</p>
       <input class="txt" id="ai-base" placeholder="Base URL (default https://api.openai.com/v1)" />
       <input class="txt" id="ai-model" placeholder="Model (default gpt-4o-mini)" />
       <input class="txt" id="ai-key" type="text" autocomplete="off" placeholder="API KEY" />
@@ -800,6 +817,18 @@
     <button class="btn" id="btn-cf-no">保留现状</button>
   </div>
 </div>
+
+<dialog class="modal" id="photo-send" aria-labelledby="photo-send-title" aria-describedby="photo-send-copy">
+  <form method="dialog">
+    <button class="btn" type="submit" value="cancel" id="photo-send-cancel" aria-label="Close">✕</button>
+    <h2 id="photo-send-title"></h2>
+    <p id="photo-send-copy"></p>
+    <div id="photo-send-actions">
+      <button class="btn" id="photo-send-local" type="submit" value="local" autofocus></button>
+      <button class="btn primary" id="photo-send-allow" type="submit" value="send"></button>
+    </div>
+  </form>
+</dialog>
 
 <div id="tab-peek" hidden><img alt="" /></div>
 <input type="file" id="file-input" accept="image/*" multiple hidden />

@@ -182,7 +182,10 @@ const I18N = {
     alAIFail: "AI failed — used basic layout instead",
     busyAI: "AI is looking at your photos…", busyLayout: "Laying out your book…",
     aiH: "AI auto-annotation (optional)",
-    aiP: "Add an OpenAI-compatible vision model API KEY. Auto layout will then read your photos and write the book title, handwritten captions and pick decorations. The KEY stays in your browser only.",
+    aiP: "Add an API key for an OpenAI-compatible vision model. If you confirm AI use during Auto Layout, Pageful sends thumbnails from your entire photo library to your configured AI provider, even when laying out only the current page. You can always choose local layout instead.",
+    aiSendH: "Send thumbnails to your AI provider?",
+    aiSendP: (n) => `This sends ${n === 1 ? "1 photo thumbnail" : n + " photo thumbnails"} from your entire photo library, including any photos outside the current page, to your configured AI provider.`,
+    aiSendYes: "Send and use AI", aiSendNo: "Lay out locally",
     aiSave: "Save", aiClear: "Clear KEY", aiClose: "Close", aiSaved: "AI settings saved", aiCleared: "API KEY removed",
     aiBasePh: "Base URL (default https://api.openai.com/v1)", aiModelPh: "Model (default gpt-4o-mini)",
     exH: "Export book as PDF",
@@ -268,7 +271,10 @@ const I18N = {
     alAIFail: "AI 失败 — 已用基础排布兜底",
     busyAI: "AI 正在识别照片内容…", busyLayout: "正在排布整本相册…",
     aiH: "AI 自动标注（可选）",
-    aiP: "填入 OpenAI 兼容的视觉模型 API KEY，自动排布时会识别照片内容、起册名、写手写批注、挑点缀贴纸。KEY 只保存在你的浏览器本地。",
+    aiP: "可填写兼容 OpenAI 的视觉模型 API 密钥。自动排布时，如果你确认使用 AI，拾页会把整个照片库的缩略图发送给你配置的模型服务，即使只排当前页。你也可以选择仅在本机排布。",
+    aiSendH: "将缩略图发送给 AI 服务？",
+    aiSendP: (n) => `将把整个照片库中的 ${n} 张缩略图发送给你配置的模型服务，包括当前页以外的照片。`,
+    aiSendYes: "发送并使用 AI", aiSendNo: "仅在本机排布",
     aiSave: "保存", aiClear: "清除 KEY", aiClose: "关闭", aiSaved: "AI 设置已保存", aiCleared: "已清除 API KEY",
     aiBasePh: "Base URL（默认 https://api.openai.com/v1）", aiModelPh: "Model（默认 gpt-4o-mini）",
     exH: "导出整本 PDF",
@@ -2244,6 +2250,37 @@ document.getElementById("btn-auto").onclick = async () => {
   runAutoLayout("all");
 };
 
+function confirmPhotoTransfer(count) {
+  const dialog = document.getElementById("photo-send");
+  if (dialog.open) return Promise.resolve(null);
+  document.getElementById("photo-send-title").textContent = t("aiSendH");
+  document.getElementById("photo-send-copy").textContent = t("aiSendP")(count);
+  document.getElementById("photo-send-local").textContent = t("aiSendNo");
+  document.getElementById("photo-send-allow").textContent = t("aiSendYes");
+  document.getElementById("photo-send-cancel").setAttribute("aria-label", t("aiClose"));
+  const viewport = window.visualViewport;
+  const positionDialog = () => {
+    if (!viewport) return;
+    // The desktop editor can be wider than a phone's visible viewport.
+    dialog.style.setProperty("--photo-send-x", `${viewport.offsetLeft + viewport.width / 2}px`);
+    dialog.style.setProperty("--photo-send-y", `${viewport.offsetTop + viewport.height / 2}px`);
+    dialog.style.setProperty("--photo-send-width", `${viewport.width}px`);
+    dialog.style.setProperty("--photo-send-height", `${viewport.height}px`);
+  };
+  dialog.returnValue = ""; // Escape/close must never reuse a prior choice
+  positionDialog();
+  dialog.showModal();
+  viewport?.addEventListener("resize", positionDialog);
+  viewport?.addEventListener("scroll", positionDialog);
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => {
+      viewport?.removeEventListener("resize", positionDialog);
+      viewport?.removeEventListener("scroll", positionDialog);
+      resolve(dialog.returnValue === "send" ? true : dialog.returnValue === "local" ? false : null);
+    }, { once: true });
+  });
+}
+
 async function runAutoLayout(range = "all") {
   if (!library.length) {
     toast(t("alNoPhotos"));
@@ -2251,18 +2288,21 @@ async function runAutoLayout(range = "all") {
   }
   await settleAnims(); // 单页路径不走 switchPage（那里有 settleAnims），这里统一先等动画收尾
 
-  showBusy(t("busyLayout"));
+  // 确认的照片范围与实际发送的快照一致；关闭对话框不排布，也不请求模型。
+  const cfg = getAISettings();
+  const photos = cfg ? orderedPhotos().map(({ id, thumb }) => ({ id, thumb })) : [];
+  const useAI = cfg
+    ? await confirmPhotoTransfer(photos.length)
+    : false;
+  if (useAI === null) return;
 
-  // AI 增强：有 KEY 则识别照片内容；失败回退规则式（原因透传到完成提示）
+  showBusy(t("busyLayout"));
   let ai = null;
   let aiFail = null;
-  if (getAISettings()) {
+  if (useAI === true) {
     showBusy(t("busyAI"));
     try {
-      ai = await aiAnnotate(
-        orderedPhotos().map((l) => ({ id: l.id, thumb: l.thumb })),
-        DECOR_IDS
-      );
+      ai = await aiAnnotate(photos, DECOR_IDS, cfg);
     } catch (e) {
       // fetch 网络层失败（CORS/断网）只会报 Failed to fetch，翻译成可操作的提示
       aiFail = e instanceof TypeError

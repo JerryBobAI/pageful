@@ -17,8 +17,7 @@ export function saveAISettings(cfg) {
 }
 
 // photos: [{id, thumb}]；返回 {title, subtitle, captions: Map<id, {caption, sticker}>}
-export async function aiAnnotate(photos, stickerIds) {
-  const cfg = getAISettings();
+export async function aiAnnotate(photos, stickerIds, cfg) {
   if (!cfg) throw new Error("no api key");
 
   const prompt = `You are helping lay out a handmade scrapbook memory book.
